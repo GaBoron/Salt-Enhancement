@@ -9,45 +9,41 @@ import java.lang.classfile.Instruction
 import java.lang.classfile.instruction.ConstantInstruction
 import java.lang.classfile.instruction.InvokeInstruction
 import java.lang.invoke.MethodType
-import java.lang.reflect.Method
 import java.net.JarURLConnection
 
-// Resolve with the installed Workshop's own call-site checks, without registering a live hook.
-internal fun checkWorkshopSites(
-    vararg replacements: Site,
-    after: List<Site> = emptyList(),
-    methods: List<Method> = emptyList()
-) {
-    val api = WorkshopApi::class.java
-    val connection = api.getResource("WorkshopApi.class")!!.openConnection() as JarURLConnection
-    connection.useCaches = false
-    val types = connection.jarFile.use { jar ->
-        jar.entries().asSequence().map { it.name }
-            .filter { it.startsWith("com/xuncorp/voxzen/workshop/hooks/") && it.endsWith(".class") && '$' !in it }
-            .map { api.classLoader.loadClass(it.removeSuffix(".class").replace('/', '.')) }
-            .toList()
-    }
-    val resolver = types.single { type -> type.methods.any { it.parameterTypes.toList() == lookupTypes } }
-    val instance = resolver.fields.single { it.type == resolver }.get(null)
-    val lookup = resolver.declaredMethods.single { it.parameterTypes.toList() == lookupTypes }
-    for (site in replacements.toList() + after) {
-        lookup.invoke(instance, site.method.declaringClass.name, site.method.name, site.caller, site.parameters)
-    }
+// Resolve and transform with the installed Workshop, without registering a live hook.
+internal fun checkWorkshopSites(vararg replacements: Site, after: List<Site> = emptyList()) {
+    (replacements.toList() + after).forEach { WorkshopUi.resolve(it) }
     replacements.forEach(::checkReplacement)
-    if (methods.isEmpty()) return
-    val lookupMethod = resolver.declaredMethods.single {
-        it.parameterTypes.toList() == listOf(String::class.java, String::class.java, List::class.java)
-    }
-    val transformer = types.flatMap { it.constructors.toList() }.single {
-        it.parameterTypes.toList() == listOf(Method::class.java)
-    }
-    val transform = transformer.declaringClass.methods.single { it.returnType == ByteArray::class.java }
-    for (method in methods) {
-        val type = method.declaringClass
-        lookupMethod.invoke(instance, type.name, method.name, method.parameterTypes.map { it.name })
-        val bytes = type.getResourceAsStream("/" + type.name.replace('.', '/') + ".class")!!.use { it.readBytes() }
-        val result = transform.invoke(transformer.newInstance(method), type.name, bytes) as ByteArray
-        check("WorkshopHookBridge" in result.toString(Charsets.ISO_8859_1)) { "Hook failed for $method" }
+}
+
+internal object WorkshopUi {
+    private val api = WorkshopApi::class.java
+    private val types = (api.getResource("WorkshopApi.class")!!.openConnection() as JarURLConnection)
+        .apply { useCaches = false }.jarFile.use { jar ->
+            jar.entries().asSequence().map { it.name }
+                .filter { it.startsWith("com/xuncorp/voxzen/workshop/hooks/") && it.endsWith(".class") }
+                .map { api.classLoader.loadClass(it.removeSuffix(".class").replace('/', '.')) }
+                .toList()
+        }
+    private val lookup = types.flatMap { it.methods.toList() }.single { it.parameterTypes.toList() == lookupTypes }
+    private val resolver = lookup.declaringClass
+    private val instance = resolver.fields.single { it.type == resolver }.get(null)
+
+    fun resolve(site: Site): Any =
+        lookup.invoke(instance, site.method.declaringClass.name, site.method.name, site.caller, site.parameters)
+
+    fun transform(site: Site, bytes: ByteArray): ByteArray {
+        val resolved = resolve(site)
+        val constructors = types.flatMap { it.constructors.toList() }
+        val descriptor = constructors.single { it.parameterTypes.toList() == listOf(Int::class.java, resolved.javaClass) }
+            .newInstance(1, resolved)
+        val transformer = constructors.single {
+            it.parameterTypes.toList() == listOf(descriptor.javaClass) &&
+                it.declaringClass.methods.any { m -> m.returnType == ByteArray::class.java }
+        }.newInstance(descriptor)
+        val transform = transformer.javaClass.methods.single { it.returnType == ByteArray::class.java }
+        return transform.invoke(transformer, site.caller, bytes) as ByteArray
     }
 }
 

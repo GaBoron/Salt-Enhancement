@@ -15,17 +15,17 @@ import com.xuncorp.spw.workshop.api.hook.UiHookCall
 import dev.gaboron.enhancement.ui.Site
 
 internal class CompactSidebar(private val host: SidebarBindings) : AutoCloseable {
-    val style get() = host.style
     private val handles = mutableListOf<AutoCloseable>()
     private var active by mutableStateOf(true)
 
-    fun install(registrar: HookRegistrar) {
+    fun install(registrar: HookRegistrar, provider: Site) {
         fun replace(site: Site, body: @Composable (UiHookCall) -> Unit) {
             handles += registrar.replaceComposable(
                 site.method.declaringClass.name, site.method.name, site.caller, site.parameters, 50, body
             )
         }
         try {
+            replace(provider) { SidebarPane(it.arguments) }
             replace(host.content) { Content(it.arguments) }
             replace(host.surface) { call ->
                 Pane {
@@ -83,6 +83,22 @@ internal class CompactSidebar(private val host: SidebarBindings) : AutoCloseable
         }
     }
 
+    @Composable
+    @Suppress("UNCHECKED_CAST")
+    internal fun SidebarPane(args: List<Any?>) {
+        // The host still invokes Sidebar in its hidden overlay. Only compose the visible list.
+        val mode = LocalPane.current
+        if (mode == PaneMode.HiddenOverlay) return
+        val values = args[0] as Array<ProvidedValue<*>>
+        val content = args[1] as @Composable () -> Unit
+        CompositionLocalProvider(*values) {
+            val local = values.first().compositionLocal as ProvidableCompositionLocal<Any>
+            val style = local.current
+            val effective = if (mode == PaneMode.Icons) remember(style) { host.style.iconsOnly(style) } else style
+            CompositionLocalProvider(local provides effective, content = content)
+        }
+    }
+
     override fun close() {
         active = false
         var failure: Throwable? = null
@@ -97,9 +113,9 @@ internal class CompactSidebar(private val host: SidebarBindings) : AutoCloseable
         failure?.let { throw it }
     }
 
-    internal enum class PaneMode { Original, HiddenOverlay, Icons }
+    private enum class PaneMode { Original, HiddenOverlay, Icons }
 
-    internal companion object {
+    private companion object {
         val LocalPane = compositionLocalOf { PaneMode.Original }
     }
 }

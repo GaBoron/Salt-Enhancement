@@ -6,6 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.*
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
@@ -33,49 +34,41 @@ fun main() {
     val ui = DesktopUi(WorkshopApi::class.java)
     val host = SidebarBindings.resolve(ui)
     println("SPW pane width: ${host.expandedWidth}")
-    val icons = IconBindings.resolve(ui)
-    checkWorkshopSites(host.surface, host.content, ui.sidebarProvider(), methods = listOf(icons.slot, icons.size))
-    println("Workshop resolved the sidebar call sites and transformed the icon methods")
+    val spacer = ui.iconSpacer()
+    checkWorkshopSites(host.surface, host.content, ui.sidebarProvider(), after = listOf(spacer))
+    val loader = SidebarHook.load(ui, spacer)
     for (density in listOf(1f, 1.25f, 1.5f, 2f)) {
-        renderLineIcons(ui, icons, density)
-        renderRows(host, ui, icons, density)
+        renderLineIcons(ui, loader, density)
+        renderRows(host, ui, loader, density)
     }
 }
 
-// Reproduce the native icon slot with the modifier that the size hook returns.
 // Insert the second icon after enabling, then change its drawing without replacing the row.
 @Suppress("UNCHECKED_CAST")
-private fun renderLineIcons(ui: DesktopUi, bindings: IconBindings, density: Float) {
-    val factory = with(ui) { marked("sidebar.sidebarItemStyle").target() }
+private fun renderLineIcons(ui: DesktopUi, loader: ClassLoader, density: Float) {
+    val factory = with(ui) { marked("sidebar.sidebarItemStyle").target().inLoader(loader) }
     val layout = factory.declaringClass
     val local = layout.declaredMethods.single {
         it.parameterCount == 0 && it.returnType == ProvidableCompositionLocal::class.java
     }.invoke(null) as ProvidableCompositionLocal<Any>
-    val icons = SidebarIcons(bindings)
-    var enabled by mutableStateOf(false)
+    val icons = SidebarIcons(ui.iconSpacer())
+    val row = with(ui) { marked("sidebar.SidebarItemLayout").target().inLoader(loader) }
     var inserted by mutableStateOf(false)
     var detail by mutableStateOf(false)
     var foreground = 0
-    val width = (28 * density).roundToInt()
-    val scene = ImageComposeScene(width * 2, width, Density(density)) {
+    val width = (72 * density).roundToInt()
+    val height = (40 * density).roundToInt()
+    val scene = ImageComposeScene(width, height * 2, Density(density)) {
         val style = factory.invoke(null, currentComposer)
         foreground = SaltTheme.colors.text.toArgb()
-        val content: @Composable () -> Unit = {
-            val metrics = bindings.metrics.invoke(local.current)
-            val size = bindings.slot.invoke(metrics) as Long
-            fun slot(): Modifier {
-                icons.markSlot(metrics, size)
-                val result = bindings.size.invoke(null, Modifier, size) as Modifier
-                val target = checkNotNull(icons.takeSlot(Modifier, size))
-                check(icons.takeSlot(Modifier, size) == null) { "Unrelated size modifier captured" }
-                return result.withLineIcon(target)
-            }
-            Row {
-                Box(slot(), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                    Box(Modifier.size(20.dp).background(Color.Red))
+        CompositionLocalProvider(local provides style) {
+            LazyColumn {
+                item("original") {
+                    val square: @Composable BoxScope.() -> Unit = { Box(Modifier.size(20.dp).background(Color.Red)) }
+                    row.invoke(null, "", false, null, false, Modifier, null, null, square, currentComposer, 0, 108)
                 }
-                if (inserted) {
-                    Box(slot(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                if (inserted) item("plugin") {
+                    val icon: @Composable BoxScope.() -> Unit = {
                         Canvas(Modifier.size(20.dp)) {
                             drawCircle(Color.Blue)
                             if (detail) {
@@ -83,20 +76,20 @@ private fun renderLineIcons(ui: DesktopUi, bindings: IconBindings, density: Floa
                             }
                         }
                     }
+                    row.invoke(null, "", false, null, false, Modifier, null, null, icon, currentComposer, 0, 108)
                 }
             }
         }
-        SidebarPane(listOf(arrayOf(local provides style), content), null, if (enabled) icons else null)
     }
     fun scan(): List<Int> = scene.render().use { image ->
         Bitmap.makeFromImage(image).use { pixels ->
-            List(width * 2) { pixels.getColor(it, width / 2) }
+            List(width * 2) { pixels.getColor(it % width, height / 2 + it / width * height) }
         }
     }
     try {
         val original = scan()
         check(original[width / 2] == 0xffff0000.toInt())
-        enabled = true
+        SidebarHook.icons = icons
         val first = scan()
         check(first[width / 2] == 0 && first.any { it ushr 24 > 200 })
         inserted = true
@@ -105,7 +98,7 @@ private fun renderLineIcons(ui: DesktopUi, bindings: IconBindings, density: Floa
         check(second.drop(width).any { it ushr 24 > 180 })
         detail = true
         val detailed = scan()
-        check(detailed.subList(width + width / 3, width + 2 * width / 3).any { it ushr 24 > 180 })
+        check(detailed.subList(width + width * 5 / 12, width + 7 * width / 12).any { it ushr 24 > 180 })
         // Skia rounds the color channels when unpremultiplying antialiased pixels.
         for (pixel in detailed.filter { it ushr 24 > 180 }) {
             for (shift in listOf(0, 8, 16)) {
@@ -114,20 +107,23 @@ private fun renderLineIcons(ui: DesktopUi, bindings: IconBindings, density: Floa
                 }
             }
         }
-        enabled = false
+        SidebarHook.icons = null
         val restored = scan()
         check(restored.take(width) == original.take(width) && restored[width + width / 2] == 0xffffffff.toInt())
+        SidebarHook.icons = icons
+        check(scan() == detailed) { "Re-enabling outlines changed the drawing" }
     } finally {
+        SidebarHook.icons = null
         scene.close()
     }
     println("Line icons, dynamic insertion, inner detail and restoration passed at density $density")
 }
 
 @Suppress("UNCHECKED_CAST")
-private fun renderRows(host: SidebarBindings, ui: DesktopUi, bindings: IconBindings, density: Float) {
+private fun renderRows(host: SidebarBindings, ui: DesktopUi, loader: ClassLoader, density: Float) {
     val sidebar = CompactSidebar(host)
-    val icons = SidebarIcons(bindings)
-    val styleFactory = with(ui) { marked("sidebar.sidebarItemStyle").target() }
+    val icons = SidebarIcons(ui.iconSpacer())
+    val styleFactory = with(ui) { marked("sidebar.sidebarItemStyle").target().inLoader(loader) }
     val caption = with(ui) { marked("titlebar.SidebarCaptionButton").target() }
     val layout = styleFactory.declaringClass
     val styleLocal = layout.declaredMethods.single {
@@ -143,7 +139,7 @@ private fun renderRows(host: SidebarBindings, ui: DesktopUi, bindings: IconBindi
     val navigation = host.expandedGetter.declaringClass
     val current = navigation.constructors.single { it.parameterCount == 2 }
         .newInstance(false, { _: Boolean -> })
-    val routes = NativeRoutes(ui)
+    val routes = NativeRoutes(ui, loader)
     var clicks = 0
     var playlistClicks = 0
     var playlistCenter = Offset.Unspecified
@@ -175,7 +171,7 @@ private fun renderRows(host: SidebarBindings, ui: DesktopUi, bindings: IconBindi
                             val currentStyle = styleLocal.current
                             val metrics = playlistMetrics.invoke(null, platform.invoke(currentStyle), dimensions.invoke(currentStyle))
                             val cover: @Composable BoxScope.() -> Unit = {
-                                Box(Modifier.size(28.dp).withLineIcon(metrics).background(Color.Blue).onGloballyPositioned {
+                                Box(Modifier.size(28.dp).background(Color.Blue).onGloballyPositioned {
                                     playlistCenter = (it.positionInWindow() + Offset(it.size.width / 2f, it.size.height / 2f)) / density
                                 })
                             }
@@ -185,11 +181,11 @@ private fun renderRows(host: SidebarBindings, ui: DesktopUi, bindings: IconBindi
                     }
                     val args = listOf(arrayOf(styleLocal provides style), content)
                     sidebar.PinnedNavigation(page = { visible = it.value }) {
-                        SidebarPane(args, sidebar, icons)
+                        sidebar.SidebarPane(args)
                     }
                     if (overlayWidth == 0f) {
                         val hidden: @Composable () -> Unit = { error("Duplicate overlay content") }
-                        SidebarPane(listOf(args[0], hidden), sidebar, null)
+                        sidebar.SidebarPane(listOf(args[0], hidden))
                     }
                 }
                 // Windows places the collapsed button after a 40 dp logo and two 4 dp spacers.
@@ -224,10 +220,11 @@ private fun renderRows(host: SidebarBindings, ui: DesktopUi, bindings: IconBindi
         check(hover.first() >= (visible * density).roundToInt()) { "Hover overlaps the sidebar at ${hover.first()}" }
         scene.sendPointerEvent(PointerEventType.Move, Offset(160f, 20f) * density)
     }
-    fun checkVisibleIcons() {
+    fun checkVisibleIcons(outlined: Boolean = false): Set<Int> {
+        var samples = emptySet<Int>()
         scene.render(time).use { image ->
             Bitmap.makeFromImage(image).use { pixels ->
-                val x = (24 * density).roundToInt()
+                val x = (iconCenter.x * density).roundToInt()
                 val y = (60 * density).roundToInt()
                 val colors = buildSet {
                     for (dx in -9..9) for (dy in -9..9) {
@@ -235,7 +232,8 @@ private fun renderRows(host: SidebarBindings, ui: DesktopUi, bindings: IconBindi
                     }
                 }
                 check(colors.size > 3) { "The native Track icon is missing: $colors" }
-                check(pixels.getColor(x, (iconCenter.y * density).roundToInt()) == 0xffff0000.toInt()) {
+                samples = colors
+                check((pixels.getColor(x, (iconCenter.y * density).roundToInt()) == 0xffff0000.toInt()) != outlined) {
                     "The route icon is outside the visible clip"
                 }
                 val coverY = (playlistCenter.y * density).roundToInt()
@@ -244,7 +242,7 @@ private fun renderRows(host: SidebarBindings, ui: DesktopUi, bindings: IconBindi
                 }
                 // A zero-width Text node can still draw its first glyph outside its bounds.
                 val halfHeight = (12 * density).roundToInt()
-                for (py in coverY - halfHeight..coverY + halfHeight) {
+                if (visible == 48f) for (py in coverY - halfHeight..coverY + halfHeight) {
                     for (px in (39 * density).roundToInt() until (48 * density).roundToInt()) {
                         check(pixels.getColor(px, py) == pixels.getColor(0, py)) {
                             "Playlist text leaked into the compact sidebar at ($px, $py)"
@@ -254,6 +252,7 @@ private fun renderRows(host: SidebarBindings, ui: DesktopUi, bindings: IconBindi
             }
         }
         time += 32_000_000L
+        return samples
     }
     fun labelWidth(text: String) = scene.semanticsOwners.single().getAllSemanticsNodes(mergingEnabled = false)
         .single { it.config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text == text }.size.width
@@ -266,7 +265,10 @@ private fun renderRows(host: SidebarBindings, ui: DesktopUi, bindings: IconBindi
         repeat(3) { frame() }
         check(visible == 48f && abs(iconCenter.x - 24f) < 1 && labelWidth(label) == 0)
         check(abs(playlistCenter.x - 24f) < 1 && labelWidth(playlistLabel) == 0)
-        checkVisibleIcons()
+        val native = checkVisibleIcons()
+        SidebarHook.icons = icons
+        repeat(2) { frame() }
+        check(checkVisibleIcons(outlined = true) != native) { "Track stayed unchanged" }
         check(overlayWidth == 0f && measuredWidth == 72f)
         checkCaption()
         click(Offset(24f, 100f))
@@ -291,6 +293,7 @@ private fun renderRows(host: SidebarBindings, ui: DesktopUi, bindings: IconBindi
         }
         check(widths.zipWithNext().all { (a, b) -> a <= b } && widths.any { it > 48f && it < 220f })
         check(visible == 220f && labelWidth(label) > 0 && labelWidth(playlistLabel) > 0)
+        checkVisibleIcons(outlined = true)
         check(overlayWidth == 0f && measuredWidth == 220f)
         click(Offset(72f, compactY))
         check(clicks == 2 && playlistClicks == 1)
@@ -303,20 +306,25 @@ private fun renderRows(host: SidebarBindings, ui: DesktopUi, bindings: IconBindi
         }
         check(closing.zipWithNext().all { (a, b) -> a >= b })
         check(visible == 48f && abs(iconCenter.x - 24f) < 1 && labelWidth(label) == 0 && labelWidth(playlistLabel) == 0)
-        checkVisibleIcons()
+        checkVisibleIcons(outlined = true)
+        icons.close()
+        repeat(2) { frame() }
+        check(checkVisibleIcons() == native) { "Closing the hook did not restore the Track icon" }
+        SidebarHook.icons = null
         check(overlayWidth == 0f && measuredWidth == 72f)
         sidebar.close()
         repeat(12) { frame() }
         check(overlayWidth == -1f)
         println("Pinned sidebar, Track / Album navigation, playlist and caption hover passed at density $density")
     } finally {
+        SidebarHook.icons = null
         scene.close()
     }
 }
 
-private class NativeRoutes(desktop: DesktopUi) {
+private class NativeRoutes(desktop: DesktopUi, loader: ClassLoader) {
     private val navigation = TestNavigation()
-    private val route = with(desktop) { marked("sidebar.SidebarRouteItem").target() }
+    private val route = with(desktop) { marked("sidebar.SidebarRouteItem").target().inLoader(loader) }
     private val items = listOf(navigation.track, navigation.album).map { route.parameterTypes[0].constructors.single().newInstance(it) }
     val albumSelected get() = navigation.albumSelected
 
