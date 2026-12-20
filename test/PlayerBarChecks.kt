@@ -25,6 +25,7 @@ import java.lang.reflect.Proxy
 import kotlin.math.roundToInt
 
 fun main() = runBlocking {
+    checkVolumeDevices()
     checkSmoothProgress()
     val navigation = TestNavigation()
     val events = navigation.navigator.javaClass.methods.single { it.name.startsWith("getPlayerSheetEvents") }

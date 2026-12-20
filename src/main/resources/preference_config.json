@@ -40,6 +40,13 @@
         },
         {
           "type": "switch",
+          "key": "volume_output_devices",
+          "title": "在音量弹窗中选择输出设备",
+          "summary": "点击播放条的音量按钮，在滑块上方切换椒盐的输出设备。默认跟随系统，与音频引擎设置同步。需要 Hook 权限。",
+          "default_value": false
+        },
+        {
+          "type": "switch",
           "key": "remember_playback_position",
           "title": "重启时记住上次播放位置",
           "summary": "重启椒盐后，若恢复的是同一首歌，就跳到上次退出时的位置。插件不会主动开始播放。需要「允许读取曲库」权限。",
