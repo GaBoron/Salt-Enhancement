@@ -5,6 +5,7 @@ package dev.gaboron.enhancement.shortcuts
 import com.xuncorp.spw.workshop.api.PlaybackExtensionPoint.LyricsLine
 import com.xuncorp.spw.workshop.api.WorkshopApi
 import dev.gaboron.enhancement.player.PlaybackProgress
+import dev.gaboron.enhancement.player.PlaybackSpeed
 import kotlin.math.roundToInt
 
 internal fun shortcutActions(playback: WorkshopApi.Playback): List<Shortcut> = buildList {

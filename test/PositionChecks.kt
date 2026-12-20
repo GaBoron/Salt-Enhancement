@@ -110,7 +110,7 @@ fun main() = runBlocking {
 }
 
 // Drive SPW's local StateFlows in this JVM without starting the audio engine or touching the library.
-private class LocalPlayer {
+internal class LocalPlayer {
     private val monitor = Class.forName("com.xuncorp.voxzen.service.PlaybackMonitor")
     private val source = monitor.getResourceAsStream("PlaybackMonitor.class")!!.use {
         val init = ClassFile.of().parse(it.readBytes()).methods().single { m -> m.methodName().equalsString("<clinit>") }

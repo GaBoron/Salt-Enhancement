@@ -17,6 +17,7 @@ import dev.gaboron.enhancement.player.PlaybackPositionMemory
 import dev.gaboron.enhancement.player.PlayerBarGap
 import dev.gaboron.enhancement.player.PlayerBarText
 import dev.gaboron.enhancement.player.PlayerBarTextMode
+import dev.gaboron.enhancement.player.SmoothProgress
 import dev.gaboron.enhancement.power.PlayerKeepAwake
 import dev.gaboron.enhancement.shortcuts.ExtraShortcuts
 import dev.gaboron.enhancement.sidebar.SidebarEnhancements
@@ -30,6 +31,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     private var positionMemory: PlaybackPositionMemory? = null
     private var playerBar: PlayerBarGap? = null
     private var playerBarText: PlayerBarText? = null
+    private var smoothProgress: SmoothProgress? = null
     private var lyricsCopy: LyricsCopyMenu? = null
     private var keepAwake: PlayerKeepAwake? = null
     private var sidebar: SidebarEnhancements? = null
@@ -66,13 +68,14 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         val compact = config.get("compact_sidebar", false)
         val lineIcons = config.get("sidebar_line_icons", false)
         val rightGap = config.get("player_bar_right_gap", false)
+        val smooth = config.get("smooth_progress", false)
         val textMode = PlayerBarTextMode.select(
             marquee = config.get("player_bar_marquee", false),
             expand = config.get("player_bar_expand", false)
         )
         val copyFormats = config.get("lyrics_copy_formats", false)
         val awake = config.get("player_keep_awake", false)
-        val needsHook = compact || lineIcons || rightGap || textMode != PlayerBarTextMode.Native ||
+        val needsHook = compact || lineIcons || rightGap || smooth || textMode != PlayerBarTextMode.Native ||
             copyFormats || awake || formats.extensions.isNotEmpty()
         val canHook = !needsHook || WorkshopApi.manager.isPermissionGranted(PluginPermission.CLASS_TRANSFORM)
         if (canHook) configureAudio(formats) else removeAudio()
@@ -83,6 +86,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             removeKeepAwake()
             removePlayerBar()
             removePlayerBarText()
+            removeSmoothProgress()
             removeSidebar()
             warn("请授予 Salt Enhancement 的 Hook 权限，然后重新启用插件。")
             return
@@ -90,6 +94,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         configureKeepAwake(awake)
         configurePlayerBar(rightGap)
         configurePlayerBarText(textMode)
+        configureSmoothProgress(smooth)
         configureLyricsCopy(copyFormats)
         configureSidebar(compact, lineIcons, starting)
     }
@@ -173,6 +178,23 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     private fun removePlayerBarText() {
         playerBarText?.close()
         playerBarText = null
+    }
+
+    private fun configureSmoothProgress(enabled: Boolean) {
+        if (!enabled) return removeSmoothProgress()
+        if (smoothProgress != null) return
+        try {
+            smoothProgress = SmoothProgress().also { it.install(WorkshopApi.hookRegistrar) }
+        } catch (failure: Exception) {
+            reportUnavailable("进度条平滑移动", failure)
+        } catch (failure: LinkageError) {
+            reportUnavailable("进度条平滑移动", failure)
+        }
+    }
+
+    private fun removeSmoothProgress() {
+        smoothProgress?.close()
+        smoothProgress = null
     }
 
     private fun configureLyricsCopy(enabled: Boolean) {
@@ -259,6 +281,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             removeAudio()
             removePlayerBar()
             removePlayerBarText()
+            removeSmoothProgress()
             removeSidebar()
         }
     }

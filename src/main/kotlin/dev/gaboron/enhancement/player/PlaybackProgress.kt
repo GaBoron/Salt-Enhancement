@@ -25,13 +25,24 @@ internal class PlaybackProgress {
     val playing by lazy { observe("isPlaying") }
     val remote by lazy { observe("getRemotePlaybackState") }
 
-    fun read(): Pair<Long, Long> {
-        val current = updates.value
-        return (position.invoke(current) as Long) to (duration.invoke(current) as Long)
-    }
+    fun read(current: Any? = updates.value): Pair<Long, Long> =
+        (position.invoke(current) as Long) to (duration.invoke(current) as Long)
 
     private fun observe(name: String): StateFlow<*> {
         val getter = monitor.methods.single { it.name.substringBefore('$') == name && it.parameterCount == 0 }
         return getter.invoke(instance.get(null)) as StateFlow<*>
+    }
+}
+
+internal class PlaybackSpeed {
+    private val controller = WorkshopApi::class.java.classLoader.loadClass("com.xuncorp.voxzen.service.PlaybackController")
+    private val instance = controller.getField("INSTANCE")
+    private val read = controller.getMethod("getPlaybackSpeed")
+    private val write = controller.getMethod("setPreferredSpeed", Float::class.java)
+
+    fun get() = read.invoke(instance.get(null)) as Float
+
+    fun set(speed: Float) {
+        write.invoke(instance.get(null), speed)
     }
 }

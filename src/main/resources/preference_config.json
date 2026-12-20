@@ -33,6 +33,13 @@
       "preferences": [
         {
           "type": "switch",
+          "key": "smooth_progress",
+          "title": "进度条平滑移动",
+          "summary": "播放时让底部进度条连续移动，时间文字仍按秒更新。需要 Hook 权限。",
+          "default_value": false
+        },
+        {
+          "type": "switch",
           "key": "remember_playback_position",
           "title": "重启时记住上次播放位置",
           "summary": "重启椒盐后，若恢复的是同一首歌，就跳到上次退出时的位置。插件不会主动开始播放。需要「允许读取曲库」权限。",

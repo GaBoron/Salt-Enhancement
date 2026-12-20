@@ -22,19 +22,6 @@ internal class PlaybackModes {
     }
 }
 
-internal class PlaybackSpeed {
-    private val controller = hostClass("service.PlaybackController")
-    private val instance = controller.getField("INSTANCE")
-    private val read = controller.getMethod("getPlaybackSpeed")
-    private val write = controller.getMethod("setPreferredSpeed", Float::class.java)
-
-    fun get() = read.invoke(instance.get(null)) as Float
-
-    fun set(speed: Float) {
-        write.invoke(instance.get(null), speed)
-    }
-}
-
 internal class WindowSettings {
     private val config = hostClass("util.AppConfig")
     private val instance = config.getField("INSTANCE")
