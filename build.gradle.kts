@@ -1,4 +1,5 @@
 import com.xuncorp.spw.workshop.gradle.PluginPermission
+import java.util.UUID
 
 plugins {
     kotlin("jvm") version "2.4.20"
@@ -20,6 +21,7 @@ dependencies {
     compileOnly("org.jetbrains.compose.foundation:foundation-desktop:1.13.0-rc01")
     compileOnly("io.github.moriafly:salt-ui-desktop:3.1.0-alpha02") { isTransitive = false }
     compileOnly("net.java.dev.jna:jna-platform:5.18.1")
+    compileOnly("org.jetbrains.kotlinx:kotlinx-serialization-json:1.10.0")
 }
 
 spmod {
@@ -39,8 +41,21 @@ spmod {
     )
 }
 
+// Use the .NET Framework compiler shipped with Windows. The client needs no SDK at runtime.
+val cliExecutable = layout.buildDirectory.file("libs/spw.exe")
+val buildCli = tasks.register<Exec>("buildCli") {
+    val sources = fileTree("src/cli") { include("*.cs") }
+    inputs.files(sources)
+    outputs.file(cliExecutable)
+    val compiler = file("${System.getenv("SystemRoot")}/Microsoft.NET/Framework64/v4.0.30319/csc.exe")
+    commandLine(compiler, "/nologo", "/optimize+", "/codepage:65001",
+        "/out:${cliExecutable.get().asFile}")
+    args(sources.files)
+}
+
 tasks.named<Zip>("plugin") {
     archiveFileName.set("${project.name}-${project.version}.spmod")
+    from(buildCli)
 }
 
 configurations.testCompileOnly { extendsFrom(configurations.compileOnly.get()) }
@@ -64,6 +79,12 @@ fun hostCheck(name: String, entry: String, purpose: String) = tasks.register<Jav
 
 val checkSidebar = hostCheck("checkSidebar", "sidebar.SidebarChecksKt", "Check sidebar bindings and rendering")
 val checkShortcuts = hostCheck("checkShortcuts", "shortcuts.ShortcutChecksKt", "Check optional SPW keyboard actions")
+val checkCli = hostCheck("checkCli", "cli.CliChecksKt", "Check the Windows CLI and SPW playback commands")
+checkCli.configure {
+    dependsOn(buildCli)
+    args(cliExecutable.get().asFile)
+    environment("SPW_CLI_INSTANCE", "check-" + UUID.randomUUID())
+}
 val checkPosition = hostCheck("checkPosition", "player.PositionChecksKt", "Check playback position across SPW restarts")
 val checkLibraryRefresh = hostCheck("checkLibraryRefresh", "library.LibraryRefreshChecksKt", "Check startup music library refresh")
 val checkPlayerBar = hostCheck("checkPlayerBar", "player.PlayerBarChecksKt", "Check player bar navigation, labels and seek bar motion")
@@ -83,6 +104,6 @@ hostCheck("identityCheck", "smtc.IdentityChecksKt", "Exercise temporary Windows 
 tasks.test {
     // The integration checks use SPW's own runtime in a separate JVM.
     dependsOn(checkSidebar, checkPlayerBar, checkLyricsCopy, checkAutoCenterCover, checkKeepAwake, checkShortcuts,
-        checkPosition, checkLibraryRefresh, checkSmtc, checkPluginUpdates)
+        checkPosition, checkLibraryRefresh, checkSmtc, checkPluginUpdates, checkCli)
     enabled = false
 }

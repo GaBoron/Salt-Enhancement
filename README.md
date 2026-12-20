@@ -85,6 +85,34 @@
 
 ## Windows 集成
 
+### 命令行控制
+
+在插件配置的「Windows 集成」中开启 **允许命令行控制**，保持 SPW 运行。此开关允许本机同一 Windows 用户的程序控制播放器、读取状态和歌词，无需开启快捷键或 Hook。关闭开关或停用插件后，命令行立即断开。
+
+用压缩软件从 `.spmod` 根目录取出 `spw.exe`，在该文件所在目录打开 PowerShell。也可以直接使用已解压的插件目录中的 `spw.exe`。运行 `.\spw.exe --help` 可离线查看全部命令和别称。英文命令不区分大小写。
+
+| 操作 | 完整命令 | 简写或别称 |
+| --- | --- | --- |
+| 查看当前状态 | `.\spw.exe status` | `s`、`now`、`状态` |
+| 播放 / 暂停 / 切换 | `.\spw.exe play`、`pause`、`toggle` | `p`、`pa`、`pp` |
+| 上一首 / 下一首 | `.\spw.exe previous`、`next` | `b`、`n` 或 `上一首`、`下一首` |
+| 跳到 1 分 30 秒 / 快退 5 秒 | `.\spw.exe seek 1:30`、`seek -5` | `j1:30`、`j-5`，也支持 `j50%` |
+| 音量提高 5 个百分点 / 调到 1.25 倍速 | `.\spw.exe volume +5`、`speed 1.25` | `v+5`、`x1.25` |
+| 单曲循环 | `.\spw.exe mode repeat-one` | `m r1`、`单曲循环` |
+| 跳到下一句 / 输出整首 LRC | `.\spw.exe next-lyric`、`lyrics lrc` | `nl`、`歌词 lrc` |
+| 开启桌面歌词 / 打开设置 | `.\spw.exe desktop-lyrics on`、`open settings` | `dl 开`、`o cfg` |
+
+授予 **允许读取曲库** 后，可按歌名、歌手和专辑组合搜索，最多返回 20 首。用结果中的 `id` 点歌，`play` 立即播放，`play-next` 插到下一首，`enqueue` 加到队尾。以下示例把第一个匹配项加到队尾。
+
+```powershell
+$songs = .\spw.exe search "歌名 歌手" | ConvertFrom-Json
+if ($songs) { .\spw.exe enqueue $songs[0].id }
+```
+
+`status` 和 `search` 输出 UTF-8 JSON。状态中的 `positionMs` 和 `durationMs` 以毫秒计，`volume` 为 0–100 的播放器音量。未授予曲库权限时，状态仍可查询，歌曲 ID、歌名、歌手和专辑为 `null`。退出码为 0 表示成功，1 表示播放器无法执行，2 表示参数错误，3 表示连接或通信失败。超时后请先查询状态，避免重复切歌或入队。
+
+同一 Windows 用户默认连接一个 SPW 实例。要区分多个实例，可在启动各实例前分别设置环境变量 `SPW_CLI_INSTANCE`，调用命令时使用对应的值。名称限 48 个英文字母、数字、下划线或连字符。
+
 ### 打开方式
 
 Steam 版用户可开启 **在「打开方式」和「发送到」中添加 Salt Player**。椒盐会导入选中的曲目，替换当前播放队列并开始播放。
@@ -113,9 +141,9 @@ Steam 版用户可开启 **在「打开方式」和「发送到」中添加 Salt
 
 ## 从源码构建
 
-使用 JDK 25，在 Windows 上运行 `.\gradlew.bat plugin`。插件包位于 `build/libs/`。
+使用 JDK 25，在 64 位 Windows 上运行 `.\gradlew.bat plugin`。构建使用系统的 .NET Framework 4.x C# 编译器，插件包和 `spw.exe` 位于 `build/libs/`。
 
-当前适配 SPW 1.20.0。将下面的路径替换为 SPW 安装目录下的 `app` 文件夹，即可检查启动时刷新音乐库、播放位置记忆、快捷键、播放条点击和文字显示、进度条平滑移动、音量弹窗设备切换和音量记忆、封面自动居中、歌词复制、播放页常亮、侧栏布局、插件更新提醒、SMTC 歌词和 SaltUI 重启弹窗。
+当前适配 SPW 1.20.0。将下面的路径替换为 SPW 安装目录下的 `app` 文件夹，即可检查启动时刷新音乐库、播放位置记忆、快捷键、命令行控制、播放条点击和文字显示、进度条平滑移动、音量弹窗设备切换和音量记忆、封面自动居中、歌词复制、播放页常亮、侧栏布局、插件更新提醒、SMTC 歌词和 SaltUI 重启弹窗。
 
 ```powershell
 .\gradlew.bat check "-PspwApp=D:\SteamLibrary\steamapps\common\Salt Player for Windows\app"
