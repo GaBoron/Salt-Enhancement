@@ -10,39 +10,62 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.xuncorp.spw.workshop.api.WorkshopApi
 import com.xuncorp.spw.workshop.api.hook.HookRegistrar
 import com.xuncorp.spw.workshop.api.hook.UiHookCall
 import dev.gaboron.enhancement.ui.Site
 
 internal class CompactSidebar(private val host: SidebarBindings) : AutoCloseable {
-    private val handles = mutableListOf<AutoCloseable>()
-    private var active by mutableStateOf(true)
+    private enum class Phase { Pending, Installed, Closed }
 
+    private val handles = mutableListOf<AutoCloseable>()
+    private var phase by mutableStateOf(Phase.Pending)
+
+    private fun HookRegistrar.replace(site: Site, body: @Composable (UiHookCall) -> Unit) {
+        handles += replaceComposable(
+            site.method.declaringClass.name, site.method.name, site.caller, site.parameters, 50, body
+        )
+    }
+
+    @Synchronized
     fun install(registrar: HookRegistrar, provider: Site) {
-        fun replace(site: Site, body: @Composable (UiHookCall) -> Unit) {
-            handles += registrar.replaceComposable(
-                site.method.declaringClass.name, site.method.name, site.caller, site.parameters, 50, body
-            )
+        // SPW closes EnableMod only after start() returns. Replacing either parent
+        // of AppNavigation earlier disposes the sheet handling that confirmation.
+        registrar.replace(provider) {
+            if (phase == Phase.Pending && !host.isEnablingPlugin()) {
+                LaunchedEffect(this) { installLayout(registrar) }
+            }
+            SidebarPane(it.arguments)
         }
+    }
+
+    @Synchronized
+    private fun installLayout(registrar: HookRegistrar) {
+        if (phase != Phase.Pending) return
         try {
-            replace(provider) { SidebarPane(it.arguments) }
-            replace(host.content) { Content(it.arguments) }
-            replace(host.surface) { call ->
+            registrar.replace(host.content) { Content(it.arguments) }
+            registrar.replace(host.surface) { call ->
                 Pane {
                     val args = call.arguments
                     host.surface.method.invoke(null, args[0], args[1], args[2], currentComposer, 0)
                 }
             }
+            phase = Phase.Installed
         } catch (failure: Throwable) {
             runCatching(::close).onFailure(failure::addSuppressed)
-            throw failure
+            if (failure !is Exception && failure !is LinkageError) throw failure
+            System.getLogger(javaClass.name).log(System.Logger.Level.WARNING, "无法启用紧凑侧栏", failure)
+            WorkshopApi.ui.toast(
+                "无法启用紧凑侧栏，请检查插件与当前 SPW 版本是否兼容。",
+                WorkshopApi.Ui.ToastType.Warning
+            )
         }
     }
 
     @Composable
     internal fun Pane(content: @Composable () -> Unit) {
         val inherited = host.pushWidth.current
-        val pinned = active && inherited == null
+        val pinned = phase != Phase.Closed && inherited == null
         // SPW interprets a partial gesture width as a translation of the whole overlay.
         // Park that overlay closed. Only the pinned list beside NavigationContent changes width.
         CompositionLocalProvider(
@@ -99,8 +122,9 @@ internal class CompactSidebar(private val host: SidebarBindings) : AutoCloseable
         }
     }
 
+    @Synchronized
     override fun close() {
-        active = false
+        phase = Phase.Closed
         var failure: Throwable? = null
         for (handle in handles.asReversed()) {
             try {

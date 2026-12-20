@@ -1,6 +1,8 @@
 package dev.gaboron.enhancement.sidebar
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Composer
+import androidx.compose.runtime.CompositionLocal
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
@@ -22,8 +24,17 @@ internal class SidebarBindings private constructor(
     val expandedWidth: Dp,
     val style: CompactStyle,
     val expandedGetter: Method,
+    private val navigator: CompositionLocal<Any>,
+    private val backStack: Method,
+    private val enableMod: Class<*>,
 ) {
     fun isExpanded(state: Any) = expandedGetter.invoke(state) as Boolean
+
+    @Composable
+    fun isEnablingPlugin(): Boolean {
+        val routes = backStack.invoke(navigator.current) as List<*>
+        return routes.any(enableMod::isInstance)
+    }
 
     companion object {
         fun resolve(ui: DesktopUi): SidebarBindings = with(ui) {
@@ -68,6 +79,10 @@ internal class SidebarBindings private constructor(
             val width = calls.first { it.type().equalsString("()F") }.target().invoke(null) as Float
             check(width.isFinite() && width > RailWidth.value)
             check(locals[1].target().genericReturnType.typeName.endsWith("<androidx.compose.ui.unit.Dp>"))
+            val navigator = marked("surface.MainSurfaceContent").calls().single {
+                it.name().equalsString("getLocalNavigator")
+            }.target()
+            val loader = navigator.declaringClass.classLoader
             @Suppress("UNCHECKED_CAST")
             SidebarBindings(
                 Site(surfaceMethod, window.owner().replace('/', '.')),
@@ -76,7 +91,10 @@ internal class SidebarBindings private constructor(
                 miniPlayer.invoke(null) as ProvidableCompositionLocal<Any>, bottomInset,
                 locals[0].target().invoke(null) as ProvidableCompositionLocal<Any>,
                 locals[1].target().invoke(null) as ProvidableCompositionLocal<Dp?>,
-                width.dp, CompactStyle(marked("sidebar.sidebarItemStyle").target()), expanded
+                width.dp, CompactStyle(marked("sidebar.sidebarItemStyle").target()), expanded,
+                navigator.invoke(null) as CompositionLocal<Any>,
+                loader.loadClass("com.xuncorp.voxzen.ui.navigation.Navigator").getMethod("getNavBackStack"),
+                loader.loadClass("com.xuncorp.voxzen.ui.navigation.ScreenRoute\$EnableMod")
             )
         }
     }
