@@ -29,45 +29,28 @@ private fun checkHook() {
 @OptIn(ExperimentalComposeUiApi::class, com.moriafly.salt.ui.UnstableSaltUiApi::class)
 fun main() {
     checkHook()
-    RestartPrompt.relaunchAction() // Resolve only. Never launch another player in this test.
-    println("Workshop dialog hook and SPW relaunch entry resolved")
-
-    var calls = 0
-    fun exercise(button: String, fail: Boolean = false) {
-        val prompt = RestartPrompt {
-            calls++
-            if (fail) error("Simulated relaunch failure")
-        }
-        val scene = ImageComposeScene(800, 600) { SaltTheme { prompt.Dialog() } }
-        var frame = 0L
-        fun settle() = repeat(15) { scene.render(frame++ * 32_000_000L).close() }
-        fun click(label: String) {
-            val nodes = scene.semanticsOwners.flatMap { it.getAllSemanticsNodes(mergingEnabled = true) }
-            val buttonNode = nodes.single {
-                it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true
-            }
-            check(buttonNode.config[SemanticsActions.OnClick].action!!.invoke())
-            settle()
-        }
-        try {
-            val before = calls
-            settle()
-            check(calls == before)
-            click(button)
-            if (fail) click("知道了")
-            prompt.confirm()
-            check(calls == before + if (button == "立即重启") 1 else 0)
-        } finally {
-            prompt.close()
-            scene.close()
-        }
+    val prompt = RestartPrompt()
+    val scene = ImageComposeScene(800, 600) { SaltTheme { prompt.Dialog() } }
+    var frame = 0L
+    fun settle() = repeat(15) { scene.render(frame++ * 32_000_000L).close() }
+    fun nodes() = scene.semanticsOwners.flatMap { it.getAllSemanticsNodes(mergingEnabled = true) }
+    fun labels() = nodes().flatMap { node ->
+        node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
     }
-    exercise("稍后")
-    exercise("立即重启")
-    exercise("立即重启", fail = true)
-    val cancelled = RestartPrompt { calls++ }
-    cancelled.close()
-    cancelled.confirm()
-    check(calls == 2)
-    println("SaltUI dismissal, confirmation, failure and cancellation passed")
+    try {
+        settle()
+        check(labels().any { "完全退出椒盐" in it && "Steam" in it })
+        val actions = nodes().filter { it.config.getOrNull(SemanticsActions.OnClick) != null }
+        val acknowledge = actions.single { node ->
+            node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "知道了" } == true
+        }
+        check(labels().none { "立即重启" in it })
+        check(acknowledge.config[SemanticsActions.OnClick].action!!.invoke())
+        settle()
+        check(labels().isEmpty()) { "The notice should stay dismissed after acknowledgment" }
+    } finally {
+        prompt.close()
+        scene.close()
+    }
+    println("Workshop hook and SaltUI manual restart notice passed")
 }
