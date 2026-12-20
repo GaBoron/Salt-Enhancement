@@ -43,13 +43,38 @@ internal object VolumeHost {
     lateinit var picker: VolumeDevicePicker
     val registrar by lazy { TestUiRegistrar(setOf(picker.site)) }
     var audioOutputDeviceId by mutableStateOf("follow_system")
+    var engineDeviceId: String? = null
+    fun getCurrentDeviceId() = engineDeviceId ?: audioOutputDeviceId
     val requests = mutableListOf<String>()
     var volume by mutableFloatStateOf(.1f)
     var lastVolume = 0f
+    var savedVolume = 0f
     fun changeDevice(id: String) { requests += id }
     fun updateVolume(value: Float) { volume = value }
     fun changeVolume(value: Float) { lastVolume = value }
-    fun encode(key: String, value: Float) { check(key == "volume" && value == lastVolume) }
+    fun encode(key: String, value: Float) {
+        check(key == "volume" && value == lastVolume)
+        savedVolume = value
+    }
+
+    private val monitor = Class.forName("com.xuncorp.voxzen.service.PlaybackMonitor")
+    private val update = monitor.methods.single { it.name.startsWith("updateOutputDevices") }
+    private val list = update.genericParameterTypes.single() as ParameterizedType
+    private val device = (list.actualTypeArguments.single() as Class<*>).constructors.single()
+    fun device(id: String, name: String, driver: String = "", default: Boolean = false): Any =
+        device.newInstance(id, name, driver, true, default, false, if (default) 3 else 1)
+    fun publish(vararg outputs: Any) {
+        update.invoke(monitor.getField("INSTANCE").get(null), outputs.toList())
+    }
+
+    private val isolated = setOf(
+        "com/xuncorp/voxzen/service/PlaybackController", "com/xuncorp/voxzen/util/AppConfig",
+        "com/xuncorp/voxzen/util/Spkv"
+    )
+    fun playerVolume() = PlayerVolume(object : ClassLoader(WorkshopApi::class.java.classLoader) {
+        override fun loadClass(name: String): Class<*> =
+            if (name.replace('.', '/') in isolated) VolumeHost::class.java else super.loadClass(name)
+    })
 
     @JvmStatic
     fun hasReplacement(id: Int): Boolean = id == 1 && picker.site in registrar.registered
@@ -71,10 +96,6 @@ internal object VolumeHost {
         val popup = with(DesktopUi(host, "player.popup")) { marked("VolumePopup").target() }
         val parser = ClassFile.of()
         val stub = ClassDesc.of(javaClass.name)
-        val isolated = setOf(
-            "com/xuncorp/voxzen/service/PlaybackController", "com/xuncorp/voxzen/util/AppConfig",
-            "com/xuncorp/voxzen/util/Spkv"
-        )
         val redirect = ClassTransform.transformingMethodBodies { b, i ->
             when {
                 i is FieldInstruction && i.owner().asInternalName() in isolated ->
@@ -108,13 +129,8 @@ internal object VolumeHost {
 
 internal fun checkVolumeDevices() {
     val popup = VolumeHost.loadPopup()
-    val monitor = Class.forName("com.xuncorp.voxzen.service.PlaybackMonitor")
-    val update = monitor.methods.single { it.name.startsWith("updateOutputDevices") }
-    val list = update.genericParameterTypes.single() as ParameterizedType
-    val device = (list.actualTypeArguments.single() as Class<*>).constructors.single()
-    val headphones = device.newInstance("usb", "USB Headphones", "", true, false, false, 1)
-    val speakers = device.newInstance("speakers", "Speakers", "High Definition Audio", true, false, false, 2)
-    fun publish(vararg outputs: Any) = update.invoke(monitor.getField("INSTANCE").get(null), outputs.toList())
+    val headphones = VolumeHost.device("usb", "USB Headphones")
+    val speakers = VolumeHost.device("speakers", "Speakers", "High Definition Audio")
     val state = PopupState(true)
     var wallpaper by mutableStateOf(Color(0xff60721e))
     val scene = ImageComposeScene(460, 270) {
@@ -169,7 +185,7 @@ internal fun checkVolumeDevices() {
         check(VolumeHost.requests.isEmpty())
 
         // Devices can appear after opening the popup.
-        publish(headphones, speakers)
+        VolumeHost.publish(headphones, speakers)
         frame().use { before ->
             clickLabel(follow)
             val usb = labels().single { it.first == "USB Headphones" }.second
@@ -203,7 +219,7 @@ internal fun checkVolumeDevices() {
         println("Checked the SPW volume popup, menu backdrop, device updates, selection, follow system, slider and disable")
     } finally {
         VolumeHost.picker.close()
-        publish()
+        VolumeHost.publish()
         scene.close()
     }
 }

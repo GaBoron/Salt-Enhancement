@@ -26,6 +26,7 @@ import kotlin.math.roundToInt
 
 fun main() = runBlocking {
     checkVolumeDevices()
+    checkDeviceVolumeMemory()
     checkSmoothProgress()
     val navigation = TestNavigation()
     val events = navigation.navigator.javaClass.methods.single { it.name.startsWith("getPlayerSheetEvents") }

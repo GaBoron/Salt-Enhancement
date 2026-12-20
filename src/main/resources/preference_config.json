@@ -47,6 +47,13 @@
         },
         {
           "type": "switch",
+          "key": "remember_device_volume",
+          "title": "记住各输出设备的音量",
+          "summary": "切换设备或重启椒盐时，恢复该设备上次使用的播放器音量。首次使用沿用当前音量，不改变 Windows 音量。",
+          "default_value": false
+        },
+        {
+          "type": "switch",
           "key": "remember_playback_position",
           "title": "重启时记住上次播放位置",
           "summary": "重启椒盐后，若恢复的是同一首歌，就跳到上次退出时的位置。插件不会主动开始播放。需要「允许读取曲库」权限。",

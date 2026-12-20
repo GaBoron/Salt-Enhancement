@@ -12,6 +12,7 @@ import dev.gaboron.enhancement.audio.AudioFormats
 import dev.gaboron.enhancement.audio.AudioImport
 import dev.gaboron.enhancement.library.StartupLibraryRefresh
 import dev.gaboron.enhancement.player.AutoCenterCover
+import dev.gaboron.enhancement.player.DeviceVolumeMemory
 import dev.gaboron.enhancement.player.LyricsCopyMenu
 import dev.gaboron.enhancement.player.PlaybackPositionMemory
 import dev.gaboron.enhancement.player.PlayerBarGap
@@ -30,6 +31,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     private var settings: ConfigManager? = null
     private var audio: AudioImport? = null
     private var positionMemory: PlaybackPositionMemory? = null
+    private var volumeMemory: DeviceVolumeMemory? = null
     private var playerBar: PlayerBarGap? = null
     private var playerBarText: PlayerBarText? = null
     private var smoothProgress: SmoothProgress? = null
@@ -64,6 +66,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         shortcuts.configure(config.get("extra_shortcuts", false), starting)
         libraryRefresh.configure(config.get("refresh_library_on_startup", false), starting)
         configurePositionMemory(manager, config.get("remember_playback_position", false), starting)
+        configureVolumeMemory(manager, config.get("remember_device_volume", false))
         smtc.configure(config.get("smtc_identity", false))
         autoCenterCover.configure(config.get("center_cover_without_lyrics", false))
         val formats = AudioFormats(config.get("extra_audio", false), config.get("audio_containers", false))
@@ -123,6 +126,22 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             reportUnavailable("播放位置记忆", failure)
         } catch (failure: LinkageError) {
             reportUnavailable("播放位置记忆", failure)
+        }
+    }
+
+    private fun configureVolumeMemory(manager: ConfigManager, enabled: Boolean) {
+        if (!enabled) {
+            volumeMemory?.close()
+            volumeMemory = null
+            return
+        }
+        if (volumeMemory != null) return
+        try {
+            volumeMemory = DeviceVolumeMemory(manager.getConfig("device-volumes.json"), ::warn)
+        } catch (failure: Exception) {
+            reportUnavailable("输出设备音量记忆", failure)
+        } catch (failure: LinkageError) {
+            reportUnavailable("输出设备音量记忆", failure)
         }
     }
 
@@ -296,6 +315,8 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             libraryRefresh.close()
             positionMemory?.close()
             positionMemory = null
+            volumeMemory?.close()
+            volumeMemory = null
             autoCenterCover.close()
             removeLyricsCopy()
             removeKeepAwake()
