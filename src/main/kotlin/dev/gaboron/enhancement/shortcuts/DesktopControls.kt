@@ -1,32 +1,9 @@
 package dev.gaboron.enhancement.shortcuts
 
 import com.xuncorp.spw.workshop.api.WorkshopApi
-import kotlinx.coroutines.flow.StateFlow
-import java.lang.reflect.ParameterizedType
 
 /** Resolve against SPW's own loader. Merely registering shortcuts must not start any host services. */
 private fun hostClass(name: String) = WorkshopApi::class.java.classLoader.loadClass("com.xuncorp.voxzen.$name")
-
-internal class PlaybackProgress {
-    private val monitor = hostClass("service.PlaybackMonitor")
-    private val instance = monitor.getField("INSTANCE")
-    private val progress = monitor.getMethod("getProgress")
-    private val type = (progress.genericReturnType as ParameterizedType).actualTypeArguments.single() as Class<*>
-
-    // SPW renames both getters between builds. Probe the progress value (positionMs, durationMs)
-    // with distinct constructor arguments instead of assuming an order for reflected methods.
-    private val sample = type.getConstructor(Long::class.java, Long::class.java).newInstance(1L, 2L)
-    private fun getter(value: Long) = type.declaredMethods.single {
-        it.parameterCount == 0 && it.returnType == Long::class.java && it.invoke(sample) == value
-    }
-    private val position = getter(1L)
-    private val duration = getter(2L)
-
-    fun read(): Pair<Long, Long> {
-        val current = (progress.invoke(instance.get(null)) as StateFlow<*>).value
-        return (position.invoke(current) as Long) to (duration.invoke(current) as Long)
-    }
-}
 
 internal class PlaybackModes {
     private val controller = hostClass("service.PlaybackController")

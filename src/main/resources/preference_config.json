@@ -21,6 +21,19 @@
       ]
     },
     {
+      "title": "播放",
+      "config": "enhancement.json",
+      "preferences": [
+        {
+          "type": "switch",
+          "key": "remember_playback_position",
+          "title": "重启时记住上次播放位置",
+          "summary": "重启椒盐后，若恢复的是同一首歌，就跳到上次退出时的位置。插件不会主动开始播放。需要「允许读取曲库」权限。",
+          "default_value": false
+        }
+      ]
+    },
+    {
       "title": "键盘快捷键",
       "config": "enhancement.json",
       "preferences": [

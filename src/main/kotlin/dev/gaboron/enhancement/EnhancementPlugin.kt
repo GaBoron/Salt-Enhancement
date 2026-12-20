@@ -11,6 +11,7 @@ import com.xuncorp.spw.workshop.api.config.ConfigManager
 import dev.gaboron.enhancement.audio.AudioFormats
 import dev.gaboron.enhancement.audio.AudioImport
 import dev.gaboron.enhancement.player.LyricsCopyMenu
+import dev.gaboron.enhancement.player.PlaybackPositionMemory
 import dev.gaboron.enhancement.player.PlayerBarGap
 import dev.gaboron.enhancement.power.PlayerKeepAwake
 import dev.gaboron.enhancement.shortcuts.ExtraShortcuts
@@ -21,6 +22,7 @@ import java.util.function.Consumer
 class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     private var settings: ConfigManager? = null
     private var audio: AudioImport? = null
+    private var positionMemory: PlaybackPositionMemory? = null
     private var playerBar: PlayerBarGap? = null
     private var lyricsCopy: LyricsCopyMenu? = null
     private var keepAwake: PlayerKeepAwake? = null
@@ -45,8 +47,9 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
 
     @Synchronized
     private fun applySettings(config: ConfigHelper, starting: Boolean = false) {
-        if (settings == null) return
+        val manager = settings ?: return
         shortcuts.configure(config.get("extra_shortcuts", false), starting)
+        configurePositionMemory(manager, config.get("remember_playback_position", false), starting)
         smtc.configure(config.get("smtc_identity", false))
         val formats = AudioFormats(config.get("extra_audio", false), config.get("audio_containers", false))
         val compact = config.get("compact_sidebar", false)
@@ -70,6 +73,28 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         configurePlayerBar(rightGap)
         configureLyricsCopy(copyFormats)
         configureSidebar(compact, lineIcons, starting)
+    }
+
+    private fun configurePositionMemory(manager: ConfigManager, enabled: Boolean, starting: Boolean) {
+        if (!enabled) {
+            positionMemory?.forget()
+            positionMemory = null
+            return
+        }
+        if (!WorkshopApi.manager.isPermissionGranted(PluginPermission.LIBRARY_READ)) {
+            positionMemory?.close()
+            positionMemory = null
+            warn("请为 Salt Enhancement 授予「允许读取曲库」权限，再重新启用插件以记住播放位置。")
+            return
+        }
+        if (positionMemory != null) return
+        try {
+            positionMemory = PlaybackPositionMemory(manager.getConfig("playback-position.json"), starting, ::warn)
+        } catch (failure: Exception) {
+            reportUnavailable("播放位置记忆", failure)
+        } catch (failure: LinkageError) {
+            reportUnavailable("播放位置记忆", failure)
+        }
     }
 
     private fun configureAudio(formats: AudioFormats) {
@@ -185,6 +210,8 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         try {
             manager?.removeConfigChangeListener(listener)
         } finally {
+            positionMemory?.close()
+            positionMemory = null
             removeLyricsCopy()
             removeKeepAwake()
             shortcuts.close()
