@@ -1,11 +1,14 @@
-@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, com.moriafly.salt.ui.UnstableSaltUiApi::class)
+@file:OptIn(
+    androidx.compose.ui.ExperimentalComposeUiApi::class,
+    com.moriafly.salt.ui.UnstableSaltUiApi::class,
+    com.xuncorp.spw.workshop.api.UnstableSpwWorkshopApi::class
+)
 
 package dev.gaboron.enhancement.player
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
-import androidx.compose.runtime.internal.ComposableLambda
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
@@ -15,14 +18,15 @@ import androidx.compose.ui.semantics.*
 import com.moriafly.salt.ui.SaltTheme
 import com.moriafly.salt.ui.popup.PopupState
 import com.xuncorp.spw.workshop.api.WorkshopApi
+import com.xuncorp.spw.workshop.api.hook.UiHookCall
 import dev.gaboron.enhancement.ui.DesktopUi
+import dev.gaboron.enhancement.ui.TestUiRegistrar
 import dev.gaboron.enhancement.ui.WorkshopUi
 import java.lang.classfile.ClassFile
 import java.lang.classfile.ClassTransform
 import java.lang.classfile.instruction.FieldInstruction
 import java.lang.classfile.instruction.InvokeInstruction
 import java.lang.constant.ClassDesc
-import java.lang.constant.MethodTypeDesc
 import java.lang.reflect.Method
 import java.lang.reflect.ParameterizedType
 
@@ -30,6 +34,7 @@ import java.lang.reflect.ParameterizedType
 // and audio commands inside this JVM instead of starting the playback service.
 internal object VolumeHost {
     lateinit var picker: VolumeDevicePicker
+    val registrar by lazy { TestUiRegistrar(setOf(picker.site)) }
     var audioOutputDeviceId by mutableStateOf("follow_system")
     val requests = mutableListOf<String>()
     var volume by mutableFloatStateOf(.1f)
@@ -40,14 +45,22 @@ internal object VolumeHost {
     fun encode(key: String, value: Float) { check(key == "volume" && value == lastVolume) }
 
     @JvmStatic
-    @OptIn(InternalComposeApi::class)
-    fun wrap(original: Any) = picker.withDevices(original as ComposableLambda)
+    fun hasReplacement(id: Int): Boolean = id == 1 && picker.site in registrar.registered
+
+    @JvmStatic
+    @Composable
+    fun RenderReplacement(id: Int, receiver: Any?, args: Array<Any?>) {
+        check(id == 1 && receiver == null && args.isEmpty())
+        registrar.registered.getValue(picker.site).Content(object : UiHookCall() {
+            override val thisObject = receiver
+            override val arguments = args.toList()
+            override fun getArgument(name: String): Any? = error(name)
+        })
+    }
 
     fun loadPopup(): Method {
         val host = WorkshopApi::class.java
-        val content = VolumeDevicePicker.resolve(host).content
-        WorkshopUi.checkMethods(content)
-        val engine = with(DesktopUi(host, "screen.audioengine")) { marked("DevicesItem").target().declaringClass }
+        val site = VolumeDevicePicker.resolve(host).site
         val popup = with(DesktopUi(host, "player.popup")) { marked("VolumePopup").target() }
         val parser = ClassFile.of()
         val stub = ClassDesc.of(javaClass.name)
@@ -55,19 +68,15 @@ internal object VolumeHost {
             "com/xuncorp/voxzen/service/PlaybackController", "com/xuncorp/voxzen/util/AppConfig",
             "com/xuncorp/voxzen/util/Spkv"
         )
-        val wrapSignature = MethodTypeDesc.ofDescriptor("(Ljava/lang/Object;)Lkotlin/jvm/functions/Function3;")
         val redirect = ClassTransform.transformingMethodBodies { b, i ->
             when {
                 i is FieldInstruction && i.owner().asInternalName() in isolated ->
                     b.getstatic(stub, "INSTANCE", stub)
                 i is InvokeInstruction && i.owner().asInternalName() in isolated ->
                     b.invokevirtual(stub, i.name().stringValue(), i.typeSymbol())
-                i is InvokeInstruction && i.name().equalsString(content.name) && i.typeSymbol().parameterCount() == 0 &&
-                    i.owner().asInternalName().replace('/', '.') == content.declaringClass.name -> {
-                    // Stand in for the after hook without registering in a running player.
-                    b.with(i)
-                    b.invokestatic(stub, "wrap", wrapSignature)
-                }
+                i is InvokeInstruction && i.owner().asInternalName() == "com/xuncorp/voxzen/workshop/hooks/WorkshopHookBridge" &&
+                    i.name().stringValue() in setOf("hasReplacement", "RenderReplacement") ->
+                    b.invokestatic(stub, i.name().stringValue(), i.typeSymbol())
                 else -> b.with(i)
             }
         }
@@ -79,12 +88,13 @@ internal object VolumeHost {
 
             fun loadCopy(name: String): Class<*> {
                 val bytes = getResourceAsStream(name.replace('.', '/') + ".class")!!.use { it.readBytes() }
-                val result = parser.transformClass(parser.parse(bytes), redirect)
+                val code = if (name == site.caller) WorkshopUi.transform(site, bytes, replacement = true) else bytes
+                val result = parser.transformClass(parser.parse(code), redirect)
                 return defineClass(name, result, 0, result.size)
             }
         }
-        loader.loadCopy(content.declaringClass.name)
-        picker = VolumeDevicePicker.resolve(loader.loadCopy(engine.name))
+        picker = VolumeDevicePicker.resolve(loader.loadCopy(site.method.declaringClass.name))
+        loader.loadCopy(site.caller)
         return loader.loadCopy(popup.declaringClass.name).getDeclaredMethod(popup.name, *popup.parameterTypes)
     }
 }
@@ -129,6 +139,12 @@ internal fun checkVolumeDevices() {
 
     try {
         render()
+        check(labels().size == 2)
+        state.dismiss()
+        render()
+        VolumeHost.picker.install(VolumeHost.registrar)
+        state.expend()
+        render()
         val initial = labels()
         check(initial.size == 4 && initial[1].second.bottom <= initial[2].second.top) { initial }
         val follow = initial[1].first
@@ -152,6 +168,7 @@ internal fun checkVolumeDevices() {
         click(firstSlider.center)
         check(VolumeHost.lastVolume in 0.49f..0.51f)
         VolumeHost.picker.close()
+        check(VolumeHost.registrar.registered.isEmpty())
         render()
         check(labels().size == 2 && slider().boundsInRoot == firstSlider)
         check(slider().config[SemanticsProperties.ProgressBarRangeInfo].current == VolumeHost.lastVolume)

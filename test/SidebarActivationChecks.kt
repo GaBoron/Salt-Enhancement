@@ -11,6 +11,7 @@ import com.xuncorp.spw.workshop.api.hook.*
 import dev.gaboron.enhancement.EnhancementPlugin
 import dev.gaboron.enhancement.ui.Site
 import dev.gaboron.enhancement.ui.TestNavigation
+import dev.gaboron.enhancement.ui.TestUiRegistrar
 import dev.gaboron.enhancement.ui.WorkshopUi
 import java.lang.classfile.ClassFile
 import java.lang.classfile.instruction.InvokeInstruction
@@ -20,7 +21,7 @@ import java.util.function.Consumer
 
 internal fun checkSidebarActivation(host: SidebarBindings, spacer: Site) {
     val layout = setOf(host.provider, host.surface, host.content)
-    fun registrar() = SidebarRegistrar(layout, setOf(host.background, spacer))
+    fun registrar() = TestUiRegistrar(layout, setOf(host.background, spacer))
 
     // Toggling the preference should work with a collapsed sidebar and no composition.
     val liveHooks = registrar()
@@ -167,43 +168,4 @@ private fun checkStartupObserver(site: Site) {
         }
         background >= 0 && calls.drop(background + 1).any { it.name().equalsString("RenderAfter") }
     }) { "Workshop did not attach the startup observer" }
-}
-
-private class SidebarRegistrar(private val replacements: Set<Site>, private val observers: Set<Site>) : HookRegistrar() {
-    val registered = mutableMapOf<Site, ComposableHook>()
-
-    override fun replaceComposable(
-        className: String, methodName: String, inClass: String, parameterTypes: List<String>?,
-        priority: Int, content: ComposableHook
-    ): HookHandle = register(replacements, className, methodName, inClass, parameterTypes, content)
-
-    override fun afterComposable(
-        className: String, methodName: String, inClass: String, parameterTypes: List<String>?,
-        priority: Int, content: ComposableHook
-    ): HookHandle = register(observers, className, methodName, inClass, parameterTypes, content)
-
-    private fun register(
-        sites: Set<Site>, className: String, methodName: String, inClass: String,
-        parameterTypes: List<String>?, content: ComposableHook
-    ): HookHandle {
-        val site = sites.single {
-            it.method.declaringClass.name == className && it.method.name == methodName &&
-                it.caller == inClass && it.parameters == parameterTypes
-        }
-        check(registered.put(site, content) == null)
-        return object : HookHandle {
-            override fun unhook() {
-                check(registered.remove(site) === content)
-            }
-        }
-    }
-
-    override fun hookMethod(
-        className: String, methodName: String, parameterTypes: List<String>?, callback: MethodHook
-    ): HookHandle = error(methodName)
-
-    override fun <S : Any> appendContent(
-        className: String, methodName: String, inClass: String, parameter: String, scopeType: Class<S>,
-        parameterTypes: List<String>?, priority: Int, content: ContentHook<S>
-    ): HookHandle = error(methodName)
 }

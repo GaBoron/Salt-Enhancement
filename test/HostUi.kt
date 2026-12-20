@@ -1,15 +1,20 @@
+@file:OptIn(com.xuncorp.spw.workshop.api.UnstableSpwWorkshopApi::class)
+
 package dev.gaboron.enhancement.ui
 
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.ui.unit.Density
 import com.xuncorp.spw.workshop.api.WorkshopApi
+import com.xuncorp.spw.workshop.api.hook.*
 import java.lang.classfile.ClassFile
 import java.lang.classfile.Instruction
+import java.lang.classfile.Opcode
 import java.lang.classfile.instruction.ConstantInstruction
 import java.lang.classfile.instruction.InvokeInstruction
 import java.lang.invoke.MethodType
 import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.net.JarURLConnection
 
 // Resolve and transform with the installed Workshop, without registering a live hook.
@@ -51,17 +56,37 @@ internal object WorkshopUi {
         }
     }
 
-    fun transform(site: Site, bytes: ByteArray): ByteArray {
+    fun transform(site: Site, bytes: ByteArray, replacement: Boolean = false): ByteArray {
         val resolved = resolve(site)
         val constructors = types.flatMap { it.constructors.toList() }
         val descriptor = constructors.single { it.parameterTypes.toList() == listOf(Int::class.java, resolved.javaClass) }
             .newInstance(1, resolved)
+        if (replacement) configureReplacement(descriptor, site.method)
         val transformer = constructors.single {
             it.parameterTypes.toList() == listOf(descriptor.javaClass) &&
                 it.declaringClass.methods.any { m -> m.returnType == ByteArray::class.java }
         }.newInstance(descriptor)
         val transform = transformer.javaClass.methods.single { it.returnType == ByteArray::class.java }
         return transform.invoke(transformer, site.caller, bytes) as ByteArray
+    }
+
+    // Mirror replaceComposable registration. Without the default-mask range
+    // Workshop emits only the native call and RenderAfter, even for zero arguments.
+    private fun configureReplacement(descriptor: Any, method: Method) {
+        val inspect = types.flatMap { it.declaredMethods.toList() }.single {
+            it.parameterCount == 6 && it.parameterTypes.take(5) == listOf(
+                Int::class.java, String::class.java, String::class.java, String::class.java, Boolean::class.java
+            )
+        }
+        val owner = method.declaringClass.name.replace('.', '/')
+        val bytes = method.declaringClass.getResourceAsStream("/$owner.class")!!.use { it.readBytes() }
+        val reader = inspect.parameterTypes.last().getConstructor(ByteArray::class.java).newInstance(bytes)
+        val signature = MethodType.methodType(method.returnType, method.parameterTypes.toList()).descriptorString()
+        check(Modifier.isStatic(method.modifiers))
+        val call = inspect.invoke(null, Opcode.INVOKESTATIC.bytecode(), owner, method.name, signature, false, reader)
+        val masks = call.javaClass.methods.single { it.returnType == IntRange::class.java }.invoke(call)
+        descriptor.javaClass.methods.single { it.parameterTypes.toList() == listOf(IntRange::class.java) }
+            .invoke(descriptor, checkNotNull(masks))
     }
 }
 
@@ -86,6 +111,48 @@ private fun checkReplacement(site: Site) {
 }
 
 private val lookupTypes = listOf(String::class.java, String::class.java, String::class.java, List::class.java)
+
+internal class TestUiRegistrar(
+    private val replacements: Set<Site>,
+    private val observers: Set<Site> = emptySet()
+) : HookRegistrar() {
+    val registered = mutableMapOf<Site, ComposableHook>()
+
+    override fun replaceComposable(
+        className: String, methodName: String, inClass: String, parameterTypes: List<String>?,
+        priority: Int, content: ComposableHook
+    ): HookHandle = register(replacements, className, methodName, inClass, parameterTypes, content)
+
+    override fun afterComposable(
+        className: String, methodName: String, inClass: String, parameterTypes: List<String>?,
+        priority: Int, content: ComposableHook
+    ): HookHandle = register(observers, className, methodName, inClass, parameterTypes, content)
+
+    private fun register(
+        sites: Set<Site>, className: String, methodName: String, inClass: String,
+        parameterTypes: List<String>?, content: ComposableHook
+    ): HookHandle {
+        val site = sites.single {
+            it.method.declaringClass.name == className && it.method.name == methodName &&
+                it.caller == inClass && it.parameters == parameterTypes
+        }
+        check(registered.put(site, content) == null)
+        return object : HookHandle {
+            override fun unhook() {
+                check(registered.remove(site) === content)
+            }
+        }
+    }
+
+    override fun hookMethod(
+        className: String, methodName: String, parameterTypes: List<String>?, callback: MethodHook
+    ): HookHandle = error(methodName)
+
+    override fun <S : Any> appendContent(
+        className: String, methodName: String, inClass: String, parameter: String, scopeType: Class<S>,
+        parameterTypes: List<String>?, priority: Int, content: ContentHook<S>
+    ): HookHandle = error(methodName)
+}
 
 internal class TestNavigation {
     private val ui = "com.xuncorp.voxzen.ui."
