@@ -77,7 +77,7 @@ internal val mediaUpdate = manager.declaredMethods.single {
     it.name.substringBefore('$') == "updateMediaProperties" && it.returnType == Void.TYPE
 }
 
-// A late cover or tag refresh replaces both fields, even when the current line hasn't changed.
+// A late cover or tag refresh replaces the metadata, even when the current line hasn't changed.
 private fun observeMetadata(refresh: () -> Unit): AutoCloseable {
     val parameters = mediaUpdate.parameterTypes.map { it.name }
     return WorkshopApi.hookRegistrar.hookMethod(manager.name, mediaUpdate.name, parameters, 50) {
@@ -96,12 +96,21 @@ private class SmtcDisplay(private val failed: (Throwable) -> Unit) : AutoCloseab
     private val adapterType = manager.classLoader.loadClass("io.github.selemba1000.windows.SMTCAdapter")
     private val title = adapterType.getMethod("getMusicTitle")
     private val artist = adapterType.getMethod("getMusicArtist")
+    private val albumArtist = adapterType.getMethod("getMusicAlbumArtist")
     private val setTitle = adapterType.getMethod("setMusicTitle", WString::class.java)
     private val setArtist = adapterType.getMethod("setMusicArtist", WString::class.java)
+    private val setAlbumArtist = adapterType.getMethod("setMusicAlbumArtist", WString::class.java)
     private val update = adapterType.getMethod("update")
     @Volatile private var closed = false
 
-    private data class Fields(val title: String, val artist: String)
+    private data class Fields(val title: String, val artist: String, val albumArtist: String) {
+        fun withLyric(lyric: String): Fields {
+            val subtitle = listOf(title, artist.ifBlank { albumArtist }).filter(String::isNotBlank).joinToString(" - ")
+            // Windows Quick Settings can prefer AlbumArtist over Artist for the second line.
+            return Fields(lyric, subtitle, subtitle)
+        }
+    }
+
     private data class Applied(val original: Fields, val displayed: Fields)
 
     // Accessed only on the JMTC executor.
@@ -129,15 +138,18 @@ private class SmtcDisplay(private val failed: (Throwable) -> Unit) : AutoCloseab
     }
 
     private fun render(adapter: Any, song: String?, lyric: String?) {
-        val current = Fields(title.invoke(adapter)?.toString().orEmpty(), artist.invoke(adapter)?.toString().orEmpty())
-        // Restore only a pair we still own. SPW may already have published the next song.
+        val current = Fields(
+            title.invoke(adapter)?.toString().orEmpty(),
+            artist.invoke(adapter)?.toString().orEmpty(),
+            albumArtist.invoke(adapter)?.toString().orEmpty()
+        )
+        // Restore only metadata we still own. SPW may already have published the next song.
         val original = applied?.takeIf { it.displayed == current }?.original ?: current
-        val target = if (lyric != null && song == original.title) {
-            Fields(lyric, listOf(original.title, original.artist).filter { it.isNotBlank() }.joinToString(" - "))
-        } else original
+        val target = if (lyric != null && song == original.title) original.withLyric(lyric) else original
         if (current != target) {
-            setTitle.invoke(adapter, WString(target.title))
-            setArtist.invoke(adapter, WString(target.artist))
+            if (current.title != target.title) setTitle.invoke(adapter, WString(target.title))
+            if (current.artist != target.artist) setArtist.invoke(adapter, WString(target.artist))
+            if (current.albumArtist != target.albumArtist) setAlbumArtist.invoke(adapter, WString(target.albumArtist))
             update.invoke(adapter)
         }
         applied = if (target != original) Applied(original, target) else null
