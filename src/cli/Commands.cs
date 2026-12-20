@@ -13,10 +13,12 @@ internal static class Commands
 
     static Commands()
     {
-        Guide.AppendLine("spw <命令> [参数]    在 Salt Enhancement 的「Windows 集成」中开启「允许命令行控制」");
+        Guide.AppendLine("spw <命令> [参数]    在 Salt Enhancement 的「命令行」中开启「允许命令行控制」");
         Guide.AppendLine("每行同组命令可互换，英文不区分大小写。示例  spw pp   spw v+5   spw j1:30   spw x1.25");
         Add("help -h --help h ? 帮助", "显示帮助");
         Add("install 安装", "为当前用户安装或更新 spw，必要时追加用户 PATH");
+        Add("install-status 安装状态", "查看当前用户的客户端位置和 PATH 状态");
+        Add("uninstall 卸载", "从插件目录运行，卸载当前用户的命令行工具");
         Add("status s now info 状态 正在播放", "读取 JSON 状态");
         Add("play p resume 播放 继续", "继续播放，带曲库 ID 时点播");
         Add("pause pa 暂停", "暂停");
@@ -73,7 +75,7 @@ internal static class Commands
         Add("open-settings settings cfg 设置", "打开设置");
         Add("open-workshop workshop 创意工坊", "打开创意工坊");
         Add("open-shortcuts shortcuts keys 快捷键", "打开快捷键设置");
-        Guide.Append("\n退出码  0 成功   1 播放器执行失败   2 参数错误   3 连接失败或超时");
+        Guide.Append("\n退出码  0 成功   1 执行失败   2 参数错误   3 连接失败或超时");
     }
 
     private static void Add(string aliases, string usage)

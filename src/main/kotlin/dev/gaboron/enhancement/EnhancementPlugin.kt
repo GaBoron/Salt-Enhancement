@@ -12,6 +12,7 @@ import com.xuncorp.spw.workshop.api.config.ConfigManager
 import dev.gaboron.enhancement.audio.AudioFormats
 import dev.gaboron.enhancement.audio.AudioImport
 import dev.gaboron.enhancement.cli.CliControl
+import dev.gaboron.enhancement.cli.CliSetup
 import dev.gaboron.enhancement.library.StartupLibraryRefresh
 import dev.gaboron.enhancement.player.AutoCenterCover
 import dev.gaboron.enhancement.player.DeviceVolumeMemory
@@ -61,6 +62,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         try {
             manager.addConfigChangeListener(CONFIG_FILE, listener)
             applySettings(manager.getConfig(CONFIG_FILE), starting = true)
+            CliSetup.start(pluginContext)
         } catch (failure: Throwable) {
             runCatching(::stop).onFailure(failure::addSuppressed)
             throw failure
@@ -359,6 +361,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         try {
             manager?.removeConfigChangeListener(listener)
         } finally {
+            CliSetup.stop(pluginContext)
             cli.close()
             libraryRefresh.close()
             configureSmtcLyrics(false)

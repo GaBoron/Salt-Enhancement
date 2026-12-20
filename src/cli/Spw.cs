@@ -15,16 +15,16 @@ internal static class Spw
             Print(Commands.Help, false);
             return 0;
         }
-        if (request == "install")
+        if (request == "install" || request == "install-status" || request == "uninstall")
         {
             try
             {
-                Print(Installation.Install(), false);
+                Print(Installation.Run(request), false);
                 return 0;
             }
             catch (Exception error)
             {
-                Print("无法安装 spw。 " + error.Message, true);
+                Print("spw 操作失败。" + error.Message, true);
                 return 1;
             }
         }

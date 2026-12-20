@@ -19,6 +19,7 @@ import java.lang.reflect.Proxy
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 fun main(args: Array<String>) {
@@ -26,9 +27,10 @@ fun main(args: Array<String>) {
     checkArguments()
     val host = CliHost()
     WorkshopApi.instance = host
+    checkCliSetup(args[1], host.notices)
     val plugin = EnhancementPlugin(PluginContext("test.cli", "1", ".", "1.20.0", Channel.Steam))
     fun client(vararg words: String, exit: Int = 0): String {
-        val process = ProcessBuilder(args.single(), *words).start()
+        val process = ProcessBuilder(args[0], *words).start()
         val output = CompletableFuture.supplyAsync { process.inputStream.readAllBytes() }
         if (!process.waitFor(9, TimeUnit.SECONDS)) {
             process.destroyForcibly()
@@ -42,7 +44,8 @@ fun main(args: Array<String>) {
         return if (exit == 0) stdout else stderr
     }
 
-    check("切换播放" in client("--help"))
+    val help = client("--help")
+    check("切换播放" in help && "「命令行」" in help && "uninstall" in help)
     client("open", "next", exit = 2)
     client("play", "", exit = 2)
     // Echo the wire commands for actions that would otherwise alter the real desktop or audio engine.
@@ -178,7 +181,7 @@ private object QueueStub {
 private class CliHost(val settings: TestPluginSettings = TestPluginSettings(TestUiRegistrar(emptySet()))) :
     WorkshopApi by settings {
     val calls = CopyOnWriteArrayList<String>()
-    val notices = CopyOnWriteArrayList<String>()
+    val notices = LinkedBlockingQueue<String>()
     val song = MediaItem("示例 \"歌名\" 🎶", "Singer", "Album", "", "test.flac", id = "one", readable = true)
     @Volatile var granted = false
     @Volatile var reads = 0

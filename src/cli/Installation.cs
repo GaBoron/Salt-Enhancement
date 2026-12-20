@@ -13,54 +13,78 @@ internal static class Installation
 {
     private static readonly StringComparer WindowsPath = StringComparer.OrdinalIgnoreCase;
 
-    public static string Install()
+    public static string Run(string action)
     {
-        var source = Assembly.GetExecutingAssembly().Location;
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var userBin = Path.Combine(home, ".local", "bin");
-        var appBin = Path.Combine(local, "Programs", "Salt Enhancement", "bin");
-
-        using (var key = Registry.CurrentUser.OpenSubKey("Environment", true))
+        if (home.Length == 0 || local.Length == 0) throw new IOException("无法定位当前用户目录。");
+        using (var mutex = new System.Threading.Mutex(false, @"Local\SaltEnhancement.CliSetup"))
         {
-            if (key == null) throw new IOException("无法访问当前用户的环境变量。");
-            // Keep existing %VARIABLE% references, entry order and registry type intact.
-            var raw = key.GetValue("Path", null, RegistryValueOptions.DoNotExpandEnvironmentNames);
-            var kind = raw == null ? RegistryValueKind.ExpandString : key.GetValueKind("Path");
-            if (kind != RegistryValueKind.ExpandString && kind != RegistryValueKind.String)
-                throw new IOException("用户 PATH 的类型异常，已保留原值。");
-            var path = (string)raw ?? "";
-            var directories = Directories(kind == RegistryValueKind.ExpandString
-                ? Environment.ExpandEnvironmentVariables(path) : path);
-            var folder = directories.Contains(userBin) && !directories.Contains(appBin) ? userBin : appBin;
-            var target = Path.Combine(folder, "spw.exe");
-            bool addPath = !directories.Contains(folder);
-
-            directories.UnionWith(Directories(Environment.GetEnvironmentVariable("Path")));
-            directories.UnionWith(Directories(Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.Machine)));
-            CheckConflicts(directories, source, target);
-            InstallFile(source, target);
-            if (addPath)
+            try
             {
-                if (!Object.Equals(raw, key.GetValue("Path", null, RegistryValueOptions.DoNotExpandEnvironmentNames)))
-                    throw new IOException("用户 PATH 已被其他程序修改，请重新运行安装命令。");
-                var separator = path.Length == 0 || path.EndsWith(";") ? "" : ";";
-                key.SetValue("Path", path + separator + folder, kind);
-                NotifyEnvironmentChanged();
+                if (!mutex.WaitOne(0)) throw new IOException("另一项命令行工具操作正在进行，请稍后重试。");
             }
-            return "已安装 " + target + (addPath ? "\n已添加到用户 PATH，请重新打开终端后运行 spw --help。" : "");
+            catch (System.Threading.AbandonedMutexException) { /* The previous process exited. */ }
+            try
+            {
+                return Run(action, Registry.CurrentUser, home, local, NotifyEnvironmentChanged,
+                    Environment.GetEnvironmentVariable("Path"),
+                    Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.Machine));
+            }
+            finally { mutex.ReleaseMutex(); }
         }
     }
 
-    private static HashSet<string> Directories(string path)
+    internal static string Run(string action, RegistryKey profile, string home, string local,
+        Action notify, params string[] otherPaths)
     {
-        var result = new HashSet<string>(WindowsPath);
-        foreach (var part in (path ?? "").Split(';'))
+        var source = Assembly.GetExecutingAssembly().Location;
+        var userBin = Path.Combine(home, ".local", "bin");
+        var appBin = Path.Combine(local, "Programs", "Salt Enhancement", "bin");
+        using (var key = profile.OpenSubKey("Environment", action != "install-status"))
         {
-            var entry = part.Trim().Trim('"').TrimEnd('\\', '/');
-            if (!String.IsNullOrEmpty(entry)) result.Add(entry.Replace('/', '\\'));
+            var path = new UserPath(profile, key);
+            var directories = path.Directories();
+            var folder = directories.Contains(userBin) && !directories.Contains(appBin) ? userBin : appBin;
+            var target = Path.Combine(folder, "spw.exe");
+            bool inPath = directories.Contains(folder);
+            bool installed = File.Exists(target);
+            if (installed) CheckFile(target);
+
+            if (action == "uninstall")
+            {
+                if (WindowsPath.Equals(source, target))
+                    throw new IOException("请在插件设置中卸载，或从插件目录运行 .\\spw.exe uninstall。");
+                if (installed) File.Delete(target);
+                if (folder == appBin && path.RemoveOwned(appBin))
+                {
+                    notify();
+                    return "已卸载 spw 并移除添加的 PATH 项，请重新打开终端。";
+                }
+                return installed ? "已卸载 spw，保留原有 PATH。" : "未安装 spw。";
+            }
+
+            directories.Add(folder);
+            foreach (var extra in otherPaths) directories.UnionWith(UserPath.Parse(extra));
+            CheckConflicts(directories, source, target);
+            bool current = installed && File.ReadAllBytes(source).SequenceEqual(File.ReadAllBytes(target));
+            if (action == "install-status")
+            {
+                if (!installed) return "未安装 spw。";
+                var status = !inPath ? "未加入用户 PATH" : current ? "已加入用户 PATH" : "已加入用户 PATH，可更新";
+                return status + "：" + target;
+            }
+            if (action != "install") throw new ArgumentException("未知安装操作。");
+
+            if (!current) InstallFile(source, target);
+            if (!inPath)
+            {
+                path.Append(folder);
+                notify();
+                return "已安装 " + target + "\n已添加到用户 PATH，请重新打开终端后运行 spw --help。";
+            }
+            return (current ? "已是当前版本 " : installed ? "已更新 " : "已安装 ") + target;
         }
-        return result;
     }
 
     private static void CheckConflicts(IEnumerable<string> directories, string source, string target)
@@ -71,14 +95,20 @@ internal static class Installation
             {
                 var file = Path.Combine(directory, name);
                 if (WindowsPath.Equals(file, source) || WindowsPath.Equals(file, target)) continue;
-                if (File.Exists(file)) throw new IOException("PATH 中已有同名命令，已取消安装：" + file);
+                if (File.Exists(file)) throw new IOException("PATH 中已有同名命令：" + file);
             }
         }
     }
 
+    private static void CheckFile(string target)
+    {
+        if ((File.GetAttributes(target) & FileAttributes.ReparsePoint) != 0 ||
+            FileVersionInfo.GetVersionInfo(target).ProductName != "Salt Enhancement CLI")
+            throw new IOException("已有同名文件，已保留：" + target);
+    }
+
     private static void InstallFile(string source, string target)
     {
-        if (WindowsPath.Equals(source, target)) return;
         var directory = Path.GetDirectoryName(target);
         Directory.CreateDirectory(directory);
         if (!File.Exists(target))
@@ -87,11 +117,7 @@ internal static class Installation
             return;
         }
 
-        if ((File.GetAttributes(target) & FileAttributes.ReparsePoint) != 0 ||
-            FileVersionInfo.GetVersionInfo(target).ProductName != "Salt Enhancement CLI")
-            throw new IOException("已有同名文件，已保留：" + target);
-        if (File.ReadAllBytes(source).SequenceEqual(File.ReadAllBytes(target))) return;
-
+        CheckFile(target);
         // Publish a complete replacement only after the copy succeeds.
         var pending = Path.Combine(directory, "spw-" + Guid.NewGuid() + ".tmp");
         File.Copy(source, pending);

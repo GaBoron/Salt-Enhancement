@@ -43,15 +43,28 @@ spmod {
 
 // Use the .NET Framework compiler shipped with Windows. The client needs no SDK at runtime.
 val cliExecutable = layout.buildDirectory.file("libs/spw.exe")
+val compiler = file("${System.getenv("SystemRoot")}/Microsoft.NET/Framework64/v4.0.30319/csc.exe")
 val buildCli = tasks.register<Exec>("buildCli") {
     val sources = fileTree("src/cli") { include("*.cs") }
     val license = file("LICENSE")
     inputs.files(sources)
     inputs.file(license)
     outputs.file(cliExecutable)
-    val compiler = file("${System.getenv("SystemRoot")}/Microsoft.NET/Framework64/v4.0.30319/csc.exe")
     commandLine(compiler, "/nologo", "/optimize+", "/codepage:65001",
         "/resource:$license,LICENSE", "/out:${cliExecutable.get().asFile}")
+    args(sources.files)
+}
+
+// Only the test launcher can redirect installation to a disposable user profile.
+val cliFixture = layout.buildDirectory.file("cli-test/CliTestProfile.exe")
+val buildCliFixture = tasks.register<Exec>("buildCliFixture") {
+    val sources = fileTree("src/cli") {
+        include("*.cs")
+        exclude("Spw.cs")
+    } + files("test/CliTestProfile.cs")
+    inputs.files(sources)
+    outputs.file(cliFixture)
+    commandLine(compiler, "/nologo", "/codepage:65001", "/out:${cliFixture.get().asFile}")
     args(sources.files)
 }
 
@@ -84,8 +97,8 @@ val checkSidebar = hostCheck("checkSidebar", "sidebar.SidebarChecksKt", "Check s
 val checkShortcuts = hostCheck("checkShortcuts", "shortcuts.ShortcutChecksKt", "Check optional SPW keyboard actions")
 val checkCli = hostCheck("checkCli", "cli.CliChecksKt", "Check the Windows CLI and SPW playback commands")
 checkCli.configure {
-    dependsOn(buildCli)
-    args(cliExecutable.get().asFile)
+    dependsOn(buildCli, buildCliFixture)
+    args(cliExecutable.get().asFile, cliFixture.get().asFile)
     environment("SPW_CLI_INSTANCE", "check-" + UUID.randomUUID())
 }
 val checkPosition = hostCheck("checkPosition", "player.PositionChecksKt", "Check playback position across SPW restarts")
