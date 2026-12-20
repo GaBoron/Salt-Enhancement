@@ -70,7 +70,7 @@ val checkPlayerBar = hostCheck("checkPlayerBar", "player.PlayerBarChecksKt", "Ch
 val checkLyricsCopy = hostCheck("checkLyricsCopy", "player.LyricsCopyChecksKt", "Check the SPW lyrics submenu and clipboard formats")
 val checkAutoCenterCover = hostCheck("checkAutoCenterCover", "player.AutoCenterCoverChecksKt", "Check SPW cover centering and lyrics visibility")
 val checkKeepAwake = hostCheck("checkKeepAwake", "power.KeepAwakeChecksKt", "Check foreground player power requests")
-val checkSmtc = hostCheck("checkSmtc", "smtc.RestartChecksKt", "Check the SaltUI manual restart notice")
+val checkSmtc = hostCheck("checkSmtc", "smtc.RestartChecksKt", "Check SMTC lyrics and the SaltUI manual restart notice")
 val checkPluginUpdates = hostCheck("checkPluginUpdates", "updates.PluginUpdateChecksKt", "Check Store plugin updates and release links")
 checkPluginUpdates.configure {
     val plugin = tasks.named<Zip>("plugin")

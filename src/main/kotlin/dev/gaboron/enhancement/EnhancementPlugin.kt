@@ -25,6 +25,7 @@ import dev.gaboron.enhancement.power.PlayerKeepAwake
 import dev.gaboron.enhancement.shortcuts.ExtraShortcuts
 import dev.gaboron.enhancement.sidebar.SidebarEnhancements
 import dev.gaboron.enhancement.smtc.SmtcFix
+import dev.gaboron.enhancement.smtc.SmtcLyrics
 import dev.gaboron.enhancement.updates.PluginUpdatePrompt
 import dev.gaboron.enhancement.windows.WindowsOpenWith
 import java.util.function.Consumer
@@ -43,6 +44,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     private var sidebar: SidebarEnhancements? = null
     private var pluginUpdates: PluginUpdatePrompt? = null
     private val smtc = SmtcFix(context)
+    private var smtcLyrics: SmtcLyrics? = null
     private val openWith = WindowsOpenWith(context)
     private val autoCenterCover = AutoCenterCover(::warn)
     private val shortcuts = ExtraShortcuts(::warn)
@@ -83,11 +85,13 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             expand = config.get("player_bar_expand", false)
         )
         val copyFormats = config.get("lyrics_copy_formats", false)
+        val showSmtcLyrics = config.get("smtc_lyrics", false)
         val awake = config.get("player_keep_awake", false)
         val checkUpdates = pluginContext.spwChannel == Channel.MS && config.get("check_plugin_updates", false)
         val needsHook = compact || lineIcons || rightGap || smooth || textMode != PlayerBarTextMode.Native ||
-            showDevices || copyFormats || awake || checkUpdates || formats.extensions.isNotEmpty()
+            showDevices || copyFormats || showSmtcLyrics || awake || checkUpdates || formats.extensions.isNotEmpty()
         val canHook = !needsHook || WorkshopApi.manager.isPermissionGranted(PluginPermission.CLASS_TRANSFORM)
+        configureSmtcLyrics(showSmtcLyrics && canHook)
         configurePluginUpdates(checkUpdates && canHook)
         if (canHook) configureAudio(formats) else removeAudio()
         val offerPlayer = config.get("windows_open_with", false)
@@ -110,6 +114,22 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         configureVolumeDevices(showDevices)
         configureLyricsCopy(copyFormats)
         configureSidebar(compact, lineIcons, starting)
+    }
+
+    private fun configureSmtcLyrics(enabled: Boolean) {
+        if (!enabled) {
+            smtcLyrics?.close()
+            smtcLyrics = null
+            return
+        }
+        if (smtcLyrics != null) return
+        try {
+            smtcLyrics = SmtcLyrics(::warn)
+        } catch (failure: Exception) {
+            reportUnavailable("SMTC 歌词", failure)
+        } catch (failure: LinkageError) {
+            reportUnavailable("SMTC 歌词", failure)
+        }
     }
 
     private fun configurePluginUpdates(enabled: Boolean) {
@@ -334,6 +354,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             manager?.removeConfigChangeListener(listener)
         } finally {
             libraryRefresh.close()
+            configureSmtcLyrics(false)
             configurePluginUpdates(false)
             positionMemory?.close()
             positionMemory = null

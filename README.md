@@ -5,7 +5,7 @@
 ## 安装
 
 1. 在 SPW 的「设置 → 创意工坊」中导入 `.spmod` 文件。
-2. 按需授予权限并启用 Salt Enhancement。扩展音频导入、进度条平滑移动、音量弹窗输出设备选择、导航、迷你播放条、歌词复制、播放页常亮和插件更新提醒需要 Hook 权限，自动刷新音乐库需要「允许写入曲库」，播放位置记忆需要「允许读取曲库」，快捷键需要「允许注册快捷键」。
+2. 按需授予权限并启用 Salt Enhancement。扩展音频导入、进度条平滑移动、音量弹窗输出设备选择、导航、迷你播放条、歌词复制、播放页常亮、插件更新提醒和 SMTC 歌词需要 Hook 权限，自动刷新音乐库需要「允许写入曲库」，播放位置记忆需要「允许读取曲库」，快捷键需要「允许注册快捷键」。
 3. 打开插件配置，选择需要的功能。
 
 ## 音乐库
@@ -96,7 +96,9 @@ Steam 版用户可开启 **在「打开方式」和「发送到」中添加 Salt
 
 ### 媒体控制
 
-Steam 版在 Windows 媒体控制卡片中显示「未知应用」或缺少图标时，开启 **修复 SMTC 应用名称和图标**。微软商店版无需开启。歌曲信息、播放状态和媒体按键仍由椒盐处理。
+开启 **在 SMTC 中显示歌词** 后，Windows 媒体控制卡片的歌名栏会跟随播放进度显示当前歌词，歌手栏显示「歌名 - 歌手」。没有当前歌词或关闭开关时，卡片恢复原来的歌名和歌手。其他读取 SMTC 的应用也会收到这些变化。
+
+歌词显示可单独开启。Steam 版在卡片中显示「未知应用」或缺少图标时，可另行开启 **修复 SMTC 应用名称和图标**。微软商店版无需开启此修复。
 
 > [!IMPORTANT]
 > 从 [SPW SMTC Fix](https://github.com/GaBoron/SPW-SMTC-Fix) 迁移时，先在创意工坊停用独立插件并重启椒盐，再开启本功能。请保留 `%LOCALAPPDATA%\spw-smtc-fix` 中的恢复记录和原始快捷方式备份。
@@ -111,7 +113,7 @@ Steam 版在 Windows 媒体控制卡片中显示「未知应用」或缺少图�
 
 使用 JDK 25，在 Windows 上运行 `.\gradlew.bat plugin`。插件包位于 `build/libs/`。
 
-当前适配 SPW 1.20.0。将下面的路径替换为 SPW 安装目录下的 `app` 文件夹，即可检查启动时刷新音乐库、播放位置记忆、快捷键、播放条点击和文字显示、进度条平滑移动、音量弹窗设备切换和音量记忆、封面自动居中、歌词复制、播放页常亮、侧栏布局、插件更新提醒和 SaltUI 重启弹窗。
+当前适配 SPW 1.20.0。将下面的路径替换为 SPW 安装目录下的 `app` 文件夹，即可检查启动时刷新音乐库、播放位置记忆、快捷键、播放条点击和文字显示、进度条平滑移动、音量弹窗设备切换和音量记忆、封面自动居中、歌词复制、播放页常亮、侧栏布局、插件更新提醒、SMTC 歌词和 SaltUI 重启弹窗。
 
 ```powershell
 .\gradlew.bat check "-PspwApp=D:\SteamLibrary\steamapps\common\Salt Player for Windows\app"
@@ -121,4 +123,4 @@ Steam 版在 Windows 媒体控制卡片中显示「未知应用」或缺少图�
 
 将 `check` 换成 `identityCheck` 可验证 Windows「打开方式」、「发送到」和 SMTC 修复的注册与撤回。测试使用随机文件后缀、临时目录和独立的当前用户注册表测试项，不改动音频文件关联或椒盐的真实快捷方式。
 
-插件通过 [SPW Workshop API](https://github.com/Moriafly/spw-workshop-api) 接入宿主。侧栏交互参考了微软 [NavigationView 的紧凑模式](https://learn.microsoft.com/windows/apps/design/controls/navigationview#leftcompact)。SMTC 功能改编自 GaBoron 的 [SPW SMTC Fix v0.1.1](https://github.com/GaBoron/SPW-SMTC-Fix/tree/v0.1.1)，保留其 [MIT 许可](src/main/resources/META-INF/LICENSE-SPW-SMTC-Fix.txt)。
+插件通过 [SPW Workshop API](https://github.com/Moriafly/spw-workshop-api) 接入宿主。侧栏交互参考了微软 [NavigationView 的紧凑模式](https://learn.microsoft.com/windows/apps/design/controls/navigationview#leftcompact)。SMTC 应用名称和图标修复改编自 GaBoron 的 [SPW SMTC Fix v0.1.1](https://github.com/GaBoron/SPW-SMTC-Fix/tree/v0.1.1)，保留其 [MIT 许可](src/main/resources/META-INF/LICENSE-SPW-SMTC-Fix.txt)。

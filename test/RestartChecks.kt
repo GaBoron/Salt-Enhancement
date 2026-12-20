@@ -29,6 +29,7 @@ private fun checkHook() {
 
 @OptIn(ExperimentalComposeUiApi::class, com.moriafly.salt.ui.UnstableSaltUiApi::class)
 fun main() {
+    checkSmtcLyrics()
     checkHook()
     val prompt = RestartPrompt()
     val scene = ImageComposeScene(800, 600) { SaltTheme { prompt.Dialog() } }
