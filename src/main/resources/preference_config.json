@@ -1,0 +1,17 @@
+{
+  "configs": [
+    {
+      "title": "导航",
+      "config": "enhancement.json",
+      "preferences": [
+        {
+          "type": "switch",
+          "key": "compact_sidebar",
+          "title": "收起侧栏时保留图标",
+          "summary": "收起后可直接点击图标切换页面。再次点击侧栏按钮可展开文字。需要 Hook 权限。",
+          "default_value": false
+        }
+      ]
+    }
+  ]
+}
