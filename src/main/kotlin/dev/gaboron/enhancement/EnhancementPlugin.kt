@@ -11,6 +11,7 @@ import com.xuncorp.spw.workshop.api.config.ConfigManager
 import dev.gaboron.enhancement.audio.AudioFormats
 import dev.gaboron.enhancement.audio.AudioImport
 import dev.gaboron.enhancement.player.PlayerBarGap
+import dev.gaboron.enhancement.power.PlayerKeepAwake
 import dev.gaboron.enhancement.shortcuts.ExtraShortcuts
 import dev.gaboron.enhancement.sidebar.SidebarEnhancements
 import dev.gaboron.enhancement.smtc.SmtcFix
@@ -20,6 +21,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     private var settings: ConfigManager? = null
     private var audio: AudioImport? = null
     private var playerBar: PlayerBarGap? = null
+    private var keepAwake: PlayerKeepAwake? = null
     private var sidebar: SidebarEnhancements? = null
     private val smtc = SmtcFix(context)
     private val shortcuts = ExtraShortcuts(::warn)
@@ -48,15 +50,18 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         val compact = config.get("compact_sidebar", false)
         val lineIcons = config.get("sidebar_line_icons", false)
         val rightGap = config.get("player_bar_right_gap", false)
-        if ((compact || lineIcons || rightGap || formats.extensions.isNotEmpty()) &&
+        val awake = config.get("player_keep_awake", false)
+        if ((compact || lineIcons || rightGap || awake || formats.extensions.isNotEmpty()) &&
             !WorkshopApi.manager.isPermissionGranted(PluginPermission.CLASS_TRANSFORM)
         ) {
+            removeKeepAwake()
             removeAudio()
             removePlayerBar()
             removeSidebar()
             warn("请授予 Salt Enhancement 的 Hook 权限，然后重新启用插件。")
             return
         }
+        configureKeepAwake(awake)
         configureAudio(formats)
         configurePlayerBar(rightGap)
         configureSidebar(compact, lineIcons)
@@ -103,6 +108,23 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         playerBar = null
     }
 
+    private fun configureKeepAwake(enabled: Boolean) {
+        if (!enabled) return removeKeepAwake()
+        if (keepAwake != null) return
+        try {
+            keepAwake = PlayerKeepAwake(::warn).also { it.install(WorkshopApi.hookRegistrar) }
+        } catch (failure: Exception) {
+            reportUnavailable("播放页常亮", failure)
+        } catch (failure: LinkageError) {
+            reportUnavailable("播放页常亮", failure)
+        }
+    }
+
+    private fun removeKeepAwake() {
+        keepAwake?.close()
+        keepAwake = null
+    }
+
     private fun configureSidebar(compact: Boolean, lineIcons: Boolean) {
         if (!compact && !lineIcons) {
             removeSidebar()
@@ -141,6 +163,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         try {
             manager?.removeConfigChangeListener(listener)
         } finally {
+            removeKeepAwake()
             shortcuts.close()
             smtc.stop(updating)
             removeAudio()

@@ -5,7 +5,7 @@
 ## 安装
 
 1. 在 SPW 的「设置 → 创意工坊」中导入 `.spmod` 文件。
-2. 按需授予权限并启用 Salt Enhancement。音乐库和导航增强需要 Hook 权限，快捷键需要「允许注册快捷键」权限。
+2. 按需授予权限并启用 Salt Enhancement。音乐库、导航和播放页增强需要 Hook 权限，快捷键需要「允许注册快捷键」权限。
 3. 打开插件配置，选择需要的功能。
 
 ## 音乐库
@@ -39,6 +39,12 @@
 
 **纯色线条图标**　按图标的轮廓和内部色块边界重绘侧栏图标，线条颜色跟随主题。使用 SPW 标准侧栏布局的插件入口也会生效，歌单封面保持原样。可单独开启，也可与「收起侧栏时保留图标」一起使用。
 
+## 播放页
+
+开启 **前台播放页保持常亮** 后，SPW 主窗口在前台且播放页展开时，插件会请求 Windows 暂停因空闲触发的息屏、屏保、锁屏、睡眠和休眠。暂停歌曲时仍保持常亮。收起播放页、切到其他窗口、最小化或隐藏 SPW 后，系统恢复原有的空闲策略。
+
+此功能不改动电源计划。手动锁屏、主动睡眠和合盖操作仍然有效。系统安全策略或电池供电时的节能限制可能优先于[应用的电源请求](https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-powersetrequest)。
+
 ## Windows 媒体控制
 
 Steam 版在 Windows 媒体控制卡片中显示「未知应用」或缺少图标时，开启 **修复 SMTC 应用名称和图标**。微软商店版无需开启。歌曲信息、播放状态和媒体按键仍由椒盐处理。
@@ -56,7 +62,7 @@ Steam 版在 Windows 媒体控制卡片中显示「未知应用」或缺少图�
 
 使用 JDK 25，在 Windows 上运行 `.\gradlew.bat plugin`。插件包位于 `build/libs/`。
 
-当前适配 SPW 1.20.0。将下面的路径替换为 SPW 安装目录下的 `app` 文件夹，即可检查快捷键、播放条点击、侧栏布局和 SaltUI 重启弹窗。
+当前适配 SPW 1.20.0。将下面的路径替换为 SPW 安装目录下的 `app` 文件夹，即可检查快捷键、播放条点击、播放页常亮、侧栏布局和 SaltUI 重启弹窗。
 
 ```powershell
 .\gradlew.bat check "-PspwApp=D:\SteamLibrary\steamapps\common\Salt Player for Windows\app"

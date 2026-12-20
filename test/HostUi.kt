@@ -13,7 +13,11 @@ import java.lang.reflect.Method
 import java.net.JarURLConnection
 
 // Resolve with the installed Workshop's own call-site checks, without registering a live hook.
-internal fun checkWorkshopSites(vararg sites: Site, methods: List<Method> = emptyList()) {
+internal fun checkWorkshopSites(
+    vararg replacements: Site,
+    after: List<Site> = emptyList(),
+    methods: List<Method> = emptyList()
+) {
     val api = WorkshopApi::class.java
     val connection = api.getResource("WorkshopApi.class")!!.openConnection() as JarURLConnection
     connection.useCaches = false
@@ -26,10 +30,10 @@ internal fun checkWorkshopSites(vararg sites: Site, methods: List<Method> = empt
     val resolver = types.single { type -> type.methods.any { it.parameterTypes.toList() == lookupTypes } }
     val instance = resolver.fields.single { it.type == resolver }.get(null)
     val lookup = resolver.declaredMethods.single { it.parameterTypes.toList() == lookupTypes }
-    for (site in sites) {
+    for (site in replacements.toList() + after) {
         lookup.invoke(instance, site.method.declaringClass.name, site.method.name, site.caller, site.parameters)
-        checkReplacement(site)
     }
+    replacements.forEach(::checkReplacement)
     if (methods.isEmpty()) return
     val lookupMethod = resolver.declaredMethods.single {
         it.parameterTypes.toList() == listOf(String::class.java, String::class.java, List::class.java)
