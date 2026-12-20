@@ -1,6 +1,8 @@
 package dev.gaboron.enhancement.smtc
 
+import dev.gaboron.enhancement.windows.HostApplication
 import dev.gaboron.enhancement.windows.ShellChanges
+import dev.gaboron.enhancement.windows.WindowsShellLink
 import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.file.Files

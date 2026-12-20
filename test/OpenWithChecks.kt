@@ -16,7 +16,7 @@ import java.nio.file.Path
 import java.util.UUID
 
 /** Exercise the real Shell with random file types, without opening a file or changing audio defaults. */
-internal fun checkOpenWith() {
+internal fun checkOpenWith(temp: Path) {
     val basic = WindowsOpenWith.extensions(null)
     check(basic.containsAll(listOf("mp3", "flac", "wav", "m4a", "ogg", "opus")))
     check("wma" !in basic && "cda" !in basic)
@@ -27,6 +27,7 @@ internal fun checkOpenWith() {
     val exe = Path.of(System.getProperty("compose.application.resources.dir"))
         .parent.parent.resolve("Salt Player for Windows.exe")
     check(Files.isRegularFile(exe))
+    checkSendTo(temp, exe)
     val suffix = UUID.randomUUID().toString().replace("-", "").take(12)
     val progId = "Salt.Test.$suffix"
     val first = "spw$suffix"
@@ -78,6 +79,39 @@ internal fun checkOpenWith() {
             if (exists(key)) Registry.registryDeleteKey(HKEY_CURRENT_USER, key)
         }
     }
+}
+
+private fun checkSendTo(temp: Path, player: Path) {
+    val folder = temp.resolve("Test SendTo")
+    val state = temp.resolve("shortcut-state")
+    val link = folder.resolve("Salt Player for Windows.lnk")
+    val other = Path.of(System.getProperty("java.home"), "bin", "javaw.exe")
+    fun shortcut() = SendToShortcut(folder, state)
+    fun destination() = WindowsShellLink().use { it.readDestination(link) }
+
+    shortcut().install(other)
+    shortcut().install(player)
+    check(destination() == WindowsShellLink.Destination(player.toString(), ""))
+    val created = Files.readAllBytes(link)
+    shortcut().install(player)
+    check(created.contentEquals(Files.readAllBytes(link)))
+    shortcut().revoke()
+    check(Files.notExists(link))
+
+    // An existing launcher is usable, but the plugin must not claim or remove it.
+    WindowsShellLink().use { it.writeLauncher(link, player) }
+    shortcut().install(player)
+    shortcut().revoke()
+    check(Files.isRegularFile(link))
+    check(runCatching { shortcut().install(other) }.isFailure)
+    check(destination().target == player.toString())
+    Files.move(link, temp.resolve("personal.lnk"))
+
+    shortcut().install(player)
+    WindowsShellLink().use { it.writeLauncher(link, other) }
+    shortcut().revoke()
+    check(destination().target == other.toString())
+    println("Send To targets SPW without fixed arguments, follows moves and preserves user shortcuts")
 }
 
 private interface Associations : StdCallLibrary {

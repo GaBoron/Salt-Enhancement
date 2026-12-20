@@ -2,6 +2,7 @@ package dev.gaboron.enhancement.smtc
 
 import com.sun.jna.platform.win32.KnownFolders
 import com.sun.jna.platform.win32.Shell32Util
+import dev.gaboron.enhancement.windows.HostApplication
 import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.file.Files

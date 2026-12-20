@@ -1,9 +1,8 @@
-package dev.gaboron.enhancement.smtc
+package dev.gaboron.enhancement.windows
 
 import com.sun.jna.platform.win32.Ole32
 import com.sun.jna.platform.win32.Shell32
 import com.sun.jna.ptr.PointerByReference
-import dev.gaboron.enhancement.windows.currentPlayerExecutable
 import java.nio.file.Files
 import java.nio.file.Path
 

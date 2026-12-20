@@ -1,5 +1,7 @@
 package dev.gaboron.enhancement.smtc
 
+import dev.gaboron.enhancement.windows.HostApplication
+import dev.gaboron.enhancement.windows.WindowsShellLink
 import java.io.IOException
 import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.Files

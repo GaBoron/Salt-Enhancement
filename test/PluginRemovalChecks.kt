@@ -4,7 +4,9 @@ import com.sun.jna.platform.win32.Advapi32Util as Registry
 import com.sun.jna.platform.win32.WinReg.HKEY_CURRENT_USER
 import com.xuncorp.spw.workshop.api.Channel
 import com.xuncorp.spw.workshop.api.PluginContext
+import dev.gaboron.enhancement.windows.HostApplication
 import dev.gaboron.enhancement.windows.OpenWithRegistration
+import dev.gaboron.enhancement.windows.SendToShortcut
 import dev.gaboron.enhancement.windows.WindowsOpenWith
 import org.pf4j.DefaultPluginDescriptor
 import org.pf4j.DefaultPluginManager
@@ -34,6 +36,8 @@ internal fun checkPluginRemoval(root: Path, host: HostApplication) {
     val key = "Software\\Classes\\.$extension"
     val candidates = "$key\\OpenWithProgids"
     val registration = OpenWithRegistration(host.appId)
+    val sendTo = SendToShortcut(root.resolve("SendTo"), state)
+    val shortcut = root.resolve("SendTo/Salt Player for Windows.lnk")
     fun offered() = Registry.registryValueExists(HKEY_CURRENT_USER, candidates, host.appId)
 
     fun exercise(reason: Removal) {
@@ -59,7 +63,7 @@ internal fun checkPluginRemoval(root: Path, host: HostApplication) {
             ).invoke(fixture, programs, state, host.executable, host.appId, reason.name) as Runnable
         }
         check(Files.notExists(url))
-        check(offered()) { "Stopping the plugin during normal exit must keep the Open with entry" }
+        check(offered() && Files.isRegularFile(shortcut)) { "Normal exit must keep both file opening entries" }
         if (reason == Removal.Delete) revoke.run() else plugins.disable(PluginWrapper(plugins, descriptor, root, loader))
         if (applied != null) {
             check(Files.notExists(url) && applied.contentEquals(Files.readAllBytes(journal))) {
@@ -77,8 +81,11 @@ internal fun checkPluginRemoval(root: Path, host: HostApplication) {
     try {
         for (reason in Removal.entries) {
             registration.install(host.executable, setOf(extension))
+            if (reason != Removal.UpgradeFromLegacy) sendTo.install(host.executable)
             exercise(reason)
             check(offered() == (reason == Removal.Update))
+            check(Files.exists(shortcut) == (reason == Removal.Update))
+            sendTo.revoke()
             registration.revoke()
         }
     } finally {
@@ -96,11 +103,13 @@ internal class PluginFixture {
     fun resume(programs: Path, state: Path, exe: Path, id: String, scenario: String): Runnable {
         val reason = Removal.valueOf(scenario)
         val context = PluginContext("test.smtc", "1", ".", "1.20.0", Channel.Steam)
-        val openWith = WindowsOpenWith(context, { OpenWithRegistration(id) }, { exe })
+        val sendTo = state.parent.resolve("SendTo")
+        val openWith = WindowsOpenWith(context, { OpenWithRegistration(id) }, { exe }, { SendToShortcut(sendTo, state) })
         val formats = setOf(testExtension(id))
         openWith.configure(formats)
         if (reason == Removal.UpgradeFromLegacy) {
             openWith.configure(emptySet())
+            check(Files.notExists(sendTo.resolve("Salt Player for Windows.lnk")))
             check(!Registry.registryKeyExists(HKEY_CURRENT_USER, "Software\\Classes\\$id"))
             openWith.configure(formats)
         }

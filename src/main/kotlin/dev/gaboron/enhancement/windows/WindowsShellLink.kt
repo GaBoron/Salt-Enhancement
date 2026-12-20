@@ -1,4 +1,4 @@
-package dev.gaboron.enhancement.smtc
+package dev.gaboron.enhancement.windows
 
 import com.sun.jna.Memory
 import com.sun.jna.Native
@@ -34,11 +34,21 @@ internal class WindowsShellLink : AutoCloseable {
     }
 
     fun write(path: Path, host: HostApplication) {
-        link.call(20, WString(host.executable.toString())) // SetPath
-        link.call(9, WString(host.executable.parent.toString()))
-        link.call(11, WString(""))
-        link.call(7, WString("Salt Player for Windows"))
+        setPlayer(host.executable)
         bindAndSave(path, host)
+    }
+
+    /** An argument-free executable shortcut lets the Shell append the entire drop in one launch. */
+    fun writeLauncher(path: Path, executable: Path) {
+        setPlayer(executable)
+        save(path)
+    }
+
+    private fun setPlayer(executable: Path) {
+        link.call(20, WString(executable.toString())) // SetPath
+        link.call(9, WString(executable.parent.toString()))
+        link.call(11, WString(""))
+        link.call(7, WString(PLAYER_NAME))
     }
 
     fun bindExisting(path: Path, host: HostApplication) {
@@ -64,6 +74,10 @@ internal class WindowsShellLink : AutoCloseable {
                 }
             }
         }
+        save(path)
+    }
+
+    private fun save(path: Path) {
         link.query(IID_PERSIST).use { it.call(6, WString(path.toString()), 1) }
     }
 

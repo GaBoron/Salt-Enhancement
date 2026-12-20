@@ -168,8 +168,8 @@
         {
           "type": "switch",
           "key": "windows_open_with",
-          "title": "在「打开方式」中添加 Salt Player",
-          "summary": "仅限 Steam 版。右键音频文件可选择椒盐，打开时会导入曲目并替换当前播放队列。不会更改默认播放器。",
+          "title": "在「打开方式」和「发送到」中添加 Salt Player",
+          "summary": "仅限 Steam 版。单个音频用「打开方式」，多选后右键选「发送到 → Salt Player for Windows」。会导入曲目并替换播放队列，不更改默认播放器。",
           "default_value": false
         },
         {

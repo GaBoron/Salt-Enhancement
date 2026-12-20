@@ -2,6 +2,8 @@ package dev.gaboron.enhancement.smtc
 
 import com.sun.jna.platform.win32.Advapi32Util
 import com.sun.jna.platform.win32.WinReg
+import dev.gaboron.enhancement.windows.HostApplication
+import dev.gaboron.enhancement.windows.WindowsShellLink
 import dev.gaboron.enhancement.windows.checkOpenWith
 import java.awt.Desktop
 import java.io.IOException
@@ -21,7 +23,7 @@ fun main() {
     val root = Files.createTempDirectory("salt-smtc-test-").toRealPath()
     try {
         checkLauncherTargets(host)
-        checkOpenWith()
+        checkOpenWith(root)
         exerciseIdentity(root, host)
         checkPluginRemoval(root, host)
         println("Windows identity, conflict protection, rollback and recovery passed")

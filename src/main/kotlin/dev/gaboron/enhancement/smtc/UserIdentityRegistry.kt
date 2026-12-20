@@ -6,6 +6,7 @@ import com.sun.jna.platform.win32.WinError
 import com.sun.jna.platform.win32.WinNT
 import com.sun.jna.platform.win32.WinReg
 import com.sun.jna.ptr.IntByReference
+import dev.gaboron.enhancement.windows.HostApplication
 import java.util.Base64
 
 /** Preserve the original type and bytes, including non-string and absent registry values. */
