@@ -149,6 +149,19 @@
       ]
     },
     {
+      "title": "创意工坊",
+      "config": "enhancement.json",
+      "preferences": [
+        {
+          "type": "switch",
+          "key": "check_plugin_updates",
+          "title": "检查插件更新（微软商店版）",
+          "summary": "开启时和启动椒盐后，访问本地插件登记的 GitHub 仓库。有新版本时可从弹窗前往发布页。需要 Hook 权限。Steam 版不检查。",
+          "default_value": false
+        }
+      ]
+    },
+    {
       "title": "Windows 集成",
       "config": "enhancement.json",
       "preferences": [

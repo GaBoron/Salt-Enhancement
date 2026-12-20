@@ -5,19 +5,16 @@ package dev.gaboron.enhancement.sidebar
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ImageComposeScene
 import com.xuncorp.spw.workshop.api.*
-import com.xuncorp.spw.workshop.api.config.ConfigHelper
-import com.xuncorp.spw.workshop.api.config.ConfigManager
 import com.xuncorp.spw.workshop.api.hook.*
 import dev.gaboron.enhancement.EnhancementPlugin
 import dev.gaboron.enhancement.ui.Site
 import dev.gaboron.enhancement.ui.TestNavigation
+import dev.gaboron.enhancement.ui.TestPluginSettings
 import dev.gaboron.enhancement.ui.TestUiRegistrar
 import dev.gaboron.enhancement.ui.WorkshopUi
 import java.lang.classfile.ClassFile
 import java.lang.classfile.instruction.InvokeInstruction
 import java.lang.invoke.MethodType
-import java.lang.reflect.Proxy
-import java.util.function.Consumer
 
 internal fun checkSidebarActivation(host: SidebarBindings, spacer: Site) {
     val layout = setOf(host.provider, host.surface, host.content)
@@ -25,7 +22,9 @@ internal fun checkSidebarActivation(host: SidebarBindings, spacer: Site) {
 
     // Toggling the preference should work with a collapsed sidebar and no composition.
     val liveHooks = registrar()
-    val settings = SidebarSettings(liveHooks)
+    val settings = TestPluginSettings(liveHooks)
+    fun change(pin: Boolean, lines: Boolean) =
+        settings.change("compact_sidebar" to pin, "sidebar_line_icons" to lines)
     WorkshopApi.instance = settings
     val plugin = EnhancementPlugin(PluginContext("test.sidebar", "1", ".", "1.20.0", Channel.MS))
     plugin.start()
@@ -33,17 +32,17 @@ internal fun checkSidebarActivation(host: SidebarBindings, spacer: Site) {
         check(liveHooks.registered.isEmpty())
         for (lines in listOf(false, true)) {
             val iconHooks = if (lines) setOf(spacer) else emptySet()
-            settings.change(pin = true, lines = lines)
+            change(pin = true, lines = lines)
             check(liveHooks.registered.keys == layout + iconHooks) {
                 "Changing the compact setting must install the layout without waiting for a sidebar frame"
             }
             val installed = liveHooks.registered.toMap()
-            settings.change(pin = true, lines = lines)
+            change(pin = true, lines = lines)
             check(liveHooks.registered == installed)
-            settings.change(pin = false, lines = lines)
+            change(pin = false, lines = lines)
             check(liveHooks.registered.keys == iconHooks)
         }
-        settings.change(pin = true, lines = false)
+        change(pin = true, lines = false)
         check(liveHooks.registered.keys == layout)
         plugin.stop()
         plugin.start()
@@ -108,49 +107,6 @@ internal fun checkSidebarActivation(host: SidebarBindings, spacer: Site) {
     activate(confirm = true, cancel = true)
     activate(confirm = false)
     println("Live toggles, independent outlines, enable sheet, cancellation and normal startup passed")
-}
-
-// Exercise the plugin's actual listener and saved settings with an in-memory SPW config.
-private class SidebarSettings(override val hookRegistrar: HookRegistrar) : WorkshopApi {
-    private var listener: Consumer<ConfigHelper>? = null
-    private var values = emptyMap<String, Boolean>()
-
-    fun change(pin: Boolean, lines: Boolean) {
-        values = mapOf("compact_sidebar" to pin, "sidebar_line_icons" to lines)
-        checkNotNull(listener).accept(config)
-    }
-
-    private inline fun <reified T> stub(crossinline call: (String, Array<out Any?>) -> Any?): T =
-        Proxy.newProxyInstance(T::class.java.classLoader, arrayOf(T::class.java)) { _, method, args ->
-            call(method.name, args ?: emptyArray())
-        } as T
-
-    private val config = stub<ConfigHelper> { name, args ->
-        when (name) {
-            "get" -> values[args[0] as String] ?: args[1]
-            "reload" -> true
-            else -> error(name)
-        }
-    }
-    @Suppress("UNCHECKED_CAST")
-    private val settings = stub<ConfigManager> { name, args ->
-        when (name) {
-            "getConfig" -> config
-            "addConfigChangeListener" -> listener = args.last() as Consumer<ConfigHelper>
-            "removeConfigChangeListener" -> listener = null
-            else -> error(name)
-        }
-    }
-    override val manager = stub<WorkshopApi.Manager> { name, args ->
-        when (name) {
-            "createConfigManager" -> settings
-            "isPermissionGranted" -> args.single() == PluginPermission.CLASS_TRANSFORM
-            else -> error(name)
-        }
-    }
-    override val ui get() = error("Unexpected notice")
-    override val playback get() = error("Unexpected playback access")
-    override val library get() = error("Unexpected library access")
 }
 
 // NavigationBackground uses a default modifier. Verify Workshop still emits the

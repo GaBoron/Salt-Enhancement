@@ -71,11 +71,18 @@ val checkLyricsCopy = hostCheck("checkLyricsCopy", "player.LyricsCopyChecksKt", 
 val checkAutoCenterCover = hostCheck("checkAutoCenterCover", "player.AutoCenterCoverChecksKt", "Check SPW cover centering and lyrics visibility")
 val checkKeepAwake = hostCheck("checkKeepAwake", "power.KeepAwakeChecksKt", "Check foreground player power requests")
 val checkSmtc = hostCheck("checkSmtc", "smtc.RestartChecksKt", "Check the SaltUI manual restart notice")
+val checkPluginUpdates = hostCheck("checkPluginUpdates", "updates.PluginUpdateChecksKt", "Check Store plugin updates and release links")
+checkPluginUpdates.configure {
+    val plugin = tasks.named<Zip>("plugin")
+    dependsOn(plugin)
+    args(plugin.get().archiveFile.get().asFile)
+}
 hostCheck("checkAudio", "audio.AudioChecksKt", "Check audio hooks and decode generated samples with SPW and FFmpeg")
 hostCheck("identityCheck", "smtc.IdentityChecksKt", "Exercise temporary Windows shortcuts and a unique HKCU test ID")
 
 tasks.test {
     // The integration checks use SPW's own runtime in a separate JVM.
-    dependsOn(checkSidebar, checkPlayerBar, checkLyricsCopy, checkAutoCenterCover, checkKeepAwake, checkShortcuts, checkPosition, checkLibraryRefresh, checkSmtc)
+    dependsOn(checkSidebar, checkPlayerBar, checkLyricsCopy, checkAutoCenterCover, checkKeepAwake, checkShortcuts,
+        checkPosition, checkLibraryRefresh, checkSmtc, checkPluginUpdates)
     enabled = false
 }

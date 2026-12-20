@@ -2,6 +2,7 @@
 
 package dev.gaboron.enhancement
 
+import com.xuncorp.spw.workshop.api.Channel
 import com.xuncorp.spw.workshop.api.PluginContext
 import com.xuncorp.spw.workshop.api.PluginPermission
 import com.xuncorp.spw.workshop.api.SpwPlugin
@@ -24,6 +25,7 @@ import dev.gaboron.enhancement.power.PlayerKeepAwake
 import dev.gaboron.enhancement.shortcuts.ExtraShortcuts
 import dev.gaboron.enhancement.sidebar.SidebarEnhancements
 import dev.gaboron.enhancement.smtc.SmtcFix
+import dev.gaboron.enhancement.updates.PluginUpdatePrompt
 import dev.gaboron.enhancement.windows.WindowsOpenWith
 import java.util.function.Consumer
 
@@ -39,6 +41,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     private var lyricsCopy: LyricsCopyMenu? = null
     private var keepAwake: PlayerKeepAwake? = null
     private var sidebar: SidebarEnhancements? = null
+    private var pluginUpdates: PluginUpdatePrompt? = null
     private val smtc = SmtcFix(context)
     private val openWith = WindowsOpenWith(context)
     private val autoCenterCover = AutoCenterCover(::warn)
@@ -81,9 +84,11 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         )
         val copyFormats = config.get("lyrics_copy_formats", false)
         val awake = config.get("player_keep_awake", false)
+        val checkUpdates = pluginContext.spwChannel == Channel.MS && config.get("check_plugin_updates", false)
         val needsHook = compact || lineIcons || rightGap || smooth || textMode != PlayerBarTextMode.Native ||
-            showDevices || copyFormats || awake || formats.extensions.isNotEmpty()
+            showDevices || copyFormats || awake || checkUpdates || formats.extensions.isNotEmpty()
         val canHook = !needsHook || WorkshopApi.manager.isPermissionGranted(PluginPermission.CLASS_TRANSFORM)
+        configurePluginUpdates(checkUpdates && canHook)
         if (canHook) configureAudio(formats) else removeAudio()
         val offerPlayer = config.get("windows_open_with", false)
         openWith.configure(if (offerPlayer) WindowsOpenWith.extensions(audio?.formats) else emptySet())
@@ -105,6 +110,22 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         configureVolumeDevices(showDevices)
         configureLyricsCopy(copyFormats)
         configureSidebar(compact, lineIcons, starting)
+    }
+
+    private fun configurePluginUpdates(enabled: Boolean) {
+        if (!enabled) {
+            pluginUpdates?.close()
+            pluginUpdates = null
+            return
+        }
+        if (pluginUpdates != null) return
+        try {
+            pluginUpdates = PluginUpdatePrompt(::warn).apply { show() }
+        } catch (failure: Exception) {
+            reportUnavailable("插件更新提醒", failure)
+        } catch (failure: LinkageError) {
+            reportUnavailable("插件更新提醒", failure)
+        }
     }
 
     private fun configurePositionMemory(manager: ConfigManager, enabled: Boolean, starting: Boolean) {
@@ -313,6 +334,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             manager?.removeConfigChangeListener(listener)
         } finally {
             libraryRefresh.close()
+            configurePluginUpdates(false)
             positionMemory?.close()
             positionMemory = null
             volumeMemory?.close()

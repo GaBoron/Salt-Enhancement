@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
 import com.moriafly.salt.ui.SaltTheme
 import com.xuncorp.spw.workshop.api.WorkshopApi
+import dev.gaboron.enhancement.ui.AppDialog
 import java.net.JarURLConnection
 
 private fun checkHook() {
@@ -23,7 +24,7 @@ private fun checkHook() {
     }
     val instance = resolver.fields.single { it.type == resolver }.get(null)
     val lookup = resolver.declaredMethods.single { it.parameterTypes.toList() == types }
-    lookup.invoke(instance, RestartPrompt.OWNER, RestartPrompt.METHOD, RestartPrompt.CALLER, emptyList<String>())
+    lookup.invoke(instance, AppDialog.OWNER, AppDialog.METHOD, AppDialog.CALLER, emptyList<String>())
 }
 
 @OptIn(ExperimentalComposeUiApi::class, com.moriafly.salt.ui.UnstableSaltUiApi::class)

@@ -6,6 +6,14 @@ import org.pf4j.PluginState
 import org.pf4j.PluginStateEvent
 import org.pf4j.PluginStateListener
 
+// Workshop constructs SpwPlugin with a context and leaves PF4J's wrapper unset.
+internal fun workshopPluginManager(): PluginManager {
+    val loader = EnhancementPlugin::class.java.classLoader as PluginClassLoader
+    val field = PluginClassLoader::class.java.getDeclaredField("pluginManager")
+    check(field.trySetAccessible())
+    return field.get(loader) as PluginManager
+}
+
 /** SPW also calls stop on normal exit. Only a subsequent disable should undo Windows integration. */
 internal class PluginRemovalListener(
     private val pluginId: String,
@@ -15,11 +23,7 @@ internal class PluginRemovalListener(
 
     fun subscribe(): PluginManager {
         manager?.let { return it }
-        // Workshop constructs SpwPlugin with a context and leaves PF4J's wrapper unset.
-        val loader = javaClass.classLoader as PluginClassLoader
-        val field = PluginClassLoader::class.java.getDeclaredField("pluginManager")
-        check(field.trySetAccessible())
-        val plugins = field.get(loader) as PluginManager
+        val plugins = workshopPluginManager()
         plugins.addPluginStateListener(this)
         manager = plugins
         return plugins
