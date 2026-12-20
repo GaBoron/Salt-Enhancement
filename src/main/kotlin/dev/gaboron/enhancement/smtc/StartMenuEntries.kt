@@ -1,9 +1,6 @@
 package dev.gaboron.enhancement.smtc
 
-import com.sun.jna.Native
-import com.sun.jna.Pointer
-import com.sun.jna.WString
-import com.sun.jna.win32.StdCallLibrary
+import dev.gaboron.enhancement.windows.ShellChanges
 import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -15,6 +12,8 @@ import java.nio.file.StandardOpenOption.WRITE
 
 /** Only accept an actual player or Steam launch target, never an unrelated program with a matching argument. */
 internal object StartMenuEntries {
+    // PF4J may close the class loader before requesting restoration of an existing shortcut.
+    private val shell = ShellChanges
     private val steamLaunch = Regex("""(?i)(?:^|\s)-applaunch\s+3009140(?:\s|$)""")
     private val steamUrl = Regex("""(?i)steam://(?:rungameid|run)/3009140/?""")
 
@@ -76,12 +75,5 @@ internal object StartMenuEntries {
         notifyShell(target, if (replace) 0x2000 else 2)
     }
 
-    fun notifyShell(path: Path, event: Int) {
-        shell.SHChangeNotify(event, 5 or 0x1000, WString(path.toString()), null)
-    }
-
-    private val shell = Native.load("shell32", ShellChanges::class.java)
-    private interface ShellChanges : StdCallLibrary {
-        fun SHChangeNotify(event: Int, flags: Int, path: WString, other: Pointer?)
-    }
+    fun notifyShell(path: Path, event: Int) = shell.file(path, event)
 }

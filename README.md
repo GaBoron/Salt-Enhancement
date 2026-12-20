@@ -67,7 +67,17 @@
 
 此功能不改动电源计划。手动锁屏、主动睡眠和合盖操作仍然有效。系统安全策略或电池供电时的节能限制可能优先于[应用的电源请求](https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-powersetrequest)。
 
-## Windows 媒体控制
+## Windows 集成
+
+### 打开方式
+
+Steam 版用户可开启 **在「打开方式」中添加 Salt Player**，然后右键音频文件，选择「打开方式 → Salt Player for Windows」。如果菜单里没有显示，点击「选择其他应用」。打开文件时，椒盐会导入曲目、替换当前播放队列并开始播放。
+
+支持 MP3、FLAC、WAV、M4A、AAC、OGG、Opus、APE、AIF、AIFF 和 WV。「扩展音频格式」生效后，WMA、M4B 等也会加入。MP4 和 M4S 不加入，以免在视频和分片的右键菜单中显示椒盐。
+
+此选项只为当前 Windows 用户添加候选，不更改默认播放器。退出椒盐或更新插件后仍可使用。关闭开关，或在创意工坊停用、删除插件，即可撤回插件添加的入口。
+
+### 媒体控制
 
 Steam 版在 Windows 媒体控制卡片中显示「未知应用」或缺少图标时，开启 **修复 SMTC 应用名称和图标**。微软商店版无需开启。歌曲信息、播放状态和媒体按键仍由椒盐处理。
 
@@ -92,6 +102,6 @@ Steam 版在 Windows 媒体控制卡片中显示「未知应用」或缺少图�
 
 将 `check` 换成 `checkAudio` 可验证音频 Hook、解码和纯音频筛选。测试需要 PATH 中的 FFmpeg，会在系统临时目录生成样本并输出目录路径。
 
-将 `check` 换成 `identityCheck` 可单独验证 Windows 身份修复和撤回。测试使用临时目录和独立的当前用户注册表测试项，不操作椒盐的真实快捷方式。
+将 `check` 换成 `identityCheck` 可验证 Windows「打开方式」和 SMTC 修复的注册与撤回。测试使用随机文件后缀、临时目录和独立的当前用户注册表测试项，不改动音频文件关联或椒盐的真实快捷方式。
 
 插件通过 [SPW Workshop API](https://github.com/Moriafly/spw-workshop-api) 接入宿主。侧栏交互参考了微软 [NavigationView 的紧凑模式](https://learn.microsoft.com/windows/apps/design/controls/navigationview#leftcompact)。SMTC 功能改编自 GaBoron 的 [SPW SMTC Fix v0.1.1](https://github.com/GaBoron/SPW-SMTC-Fix/tree/v0.1.1)，保留其 [MIT 许可](src/main/resources/META-INF/LICENSE-SPW-SMTC-Fix.txt)。

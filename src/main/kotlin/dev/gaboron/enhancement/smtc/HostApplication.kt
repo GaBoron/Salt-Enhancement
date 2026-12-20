@@ -3,16 +3,14 @@ package dev.gaboron.enhancement.smtc
 import com.sun.jna.platform.win32.Ole32
 import com.sun.jna.platform.win32.Shell32
 import com.sun.jna.ptr.PointerByReference
+import dev.gaboron.enhancement.windows.currentPlayerExecutable
 import java.nio.file.Files
 import java.nio.file.Path
 
 internal data class HostApplication(val executable: Path, val icon: Path, val appId: String) {
     companion object {
         fun current(): HostApplication {
-            val exe = Path.of(ProcessHandle.current().info().command().orElseThrow()).toAbsolutePath().normalize()
-            check(exe.fileName.toString().equals("Salt Player for Windows.exe", ignoreCase = true)) {
-                "当前进程不是椒盐播放器"
-            }
+            val exe = currentPlayerExecutable()
             val icon = exe.parent.resolve("app/resources/icon.ico")
             check(Files.isRegularFile(icon)) { "未找到椒盐图标 $icon" }
 

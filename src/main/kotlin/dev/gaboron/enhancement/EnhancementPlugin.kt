@@ -21,6 +21,7 @@ import dev.gaboron.enhancement.power.PlayerKeepAwake
 import dev.gaboron.enhancement.shortcuts.ExtraShortcuts
 import dev.gaboron.enhancement.sidebar.SidebarEnhancements
 import dev.gaboron.enhancement.smtc.SmtcFix
+import dev.gaboron.enhancement.windows.WindowsOpenWith
 import java.util.function.Consumer
 
 class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
@@ -33,6 +34,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     private var keepAwake: PlayerKeepAwake? = null
     private var sidebar: SidebarEnhancements? = null
     private val smtc = SmtcFix(context)
+    private val openWith = WindowsOpenWith(context)
     private val autoCenterCover = AutoCenterCover(::warn)
     private val shortcuts = ExtraShortcuts(::warn)
     private val libraryRefresh = StartupLibraryRefresh(::warn)
@@ -72,10 +74,13 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         val awake = config.get("player_keep_awake", false)
         val needsHook = compact || lineIcons || rightGap || textMode != PlayerBarTextMode.Native ||
             copyFormats || awake || formats.extensions.isNotEmpty()
-        if (needsHook && !WorkshopApi.manager.isPermissionGranted(PluginPermission.CLASS_TRANSFORM)) {
+        val canHook = !needsHook || WorkshopApi.manager.isPermissionGranted(PluginPermission.CLASS_TRANSFORM)
+        if (canHook) configureAudio(formats) else removeAudio()
+        val offerPlayer = config.get("windows_open_with", false)
+        openWith.configure(if (offerPlayer) WindowsOpenWith.extensions(audio?.formats) else emptySet())
+        if (!canHook) {
             removeLyricsCopy()
             removeKeepAwake()
-            removeAudio()
             removePlayerBar()
             removePlayerBarText()
             removeSidebar()
@@ -83,7 +88,6 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             return
         }
         configureKeepAwake(awake)
-        configureAudio(formats)
         configurePlayerBar(rightGap)
         configurePlayerBarText(textMode)
         configureLyricsCopy(copyFormats)
@@ -250,6 +254,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             removeLyricsCopy()
             removeKeepAwake()
             shortcuts.close()
+            openWith.stop(updating)
             smtc.stop(updating)
             removeAudio()
             removePlayerBar()
@@ -262,6 +267,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         try {
             stop()
         } finally {
+            openWith.revoke()
             smtc.revoke()
         }
     }

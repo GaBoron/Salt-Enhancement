@@ -1,7 +1,11 @@
 package dev.gaboron.enhancement.smtc
 
+import com.sun.jna.platform.win32.Advapi32Util as Registry
+import com.sun.jna.platform.win32.WinReg.HKEY_CURRENT_USER
 import com.xuncorp.spw.workshop.api.Channel
 import com.xuncorp.spw.workshop.api.PluginContext
+import dev.gaboron.enhancement.windows.OpenWithRegistration
+import dev.gaboron.enhancement.windows.WindowsOpenWith
 import org.pf4j.DefaultPluginDescriptor
 import org.pf4j.DefaultPluginManager
 import org.pf4j.PluginClassLoader
@@ -26,7 +30,13 @@ internal fun checkPluginRemoval(root: Path, host: HostApplication) {
             firePluginStateEvent(PluginStateEvent(this, plugin, PluginState.STOPPED))
         }
     }
-    for (reason in Removal.entries) {
+    val extension = testExtension(host.appId)
+    val key = "Software\\Classes\\.$extension"
+    val candidates = "$key\\OpenWithProgids"
+    val registration = OpenWithRegistration(host.appId)
+    fun offered() = Registry.registryValueExists(HKEY_CURRENT_USER, candidates, host.appId)
+
+    fun exercise(reason: Removal) {
         Files.writeString(url, original)
         if (reason != Removal.UpgradeFromLegacy) {
             ShellIdentityRegistration.install(host, state, listOf(programs)).close()
@@ -49,6 +59,7 @@ internal fun checkPluginRemoval(root: Path, host: HostApplication) {
             ).invoke(fixture, programs, state, host.executable, host.appId, reason.name) as Runnable
         }
         check(Files.notExists(url))
+        check(offered()) { "Stopping the plugin during normal exit must keep the Open with entry" }
         if (reason == Removal.Delete) revoke.run() else plugins.disable(PluginWrapper(plugins, descriptor, root, loader))
         if (applied != null) {
             check(Files.notExists(url) && applied.contentEquals(Files.readAllBytes(journal))) {
@@ -61,13 +72,38 @@ internal fun checkPluginRemoval(root: Path, host: HostApplication) {
         }
         check(Files.readString(url) == original && Files.notExists(programs.resolve("Original.lnk")))
     }
-    println("PF4J disable/delete restore the original and updates preserve the active repair")
+
+    check(!Registry.registryKeyExists(HKEY_CURRENT_USER, key))
+    try {
+        for (reason in Removal.entries) {
+            registration.install(host.executable, setOf(extension))
+            exercise(reason)
+            check(offered() == (reason == Removal.Update))
+            registration.revoke()
+        }
+    } finally {
+        registration.revoke()
+        for (path in listOf(candidates, key)) {
+            if (Registry.registryKeyExists(HKEY_CURRENT_USER, path)) Registry.registryDeleteKey(HKEY_CURRENT_USER, path)
+        }
+    }
+    println("PF4J disable/delete restore Windows integration and updates preserve it")
 }
+
+private fun testExtension(id: String) = "spw" + id.substringAfterLast('-')
 
 internal class PluginFixture {
     fun resume(programs: Path, state: Path, exe: Path, id: String, scenario: String): Runnable {
         val reason = Removal.valueOf(scenario)
         val context = PluginContext("test.smtc", "1", ".", "1.20.0", Channel.Steam)
+        val openWith = WindowsOpenWith(context, { OpenWithRegistration(id) }, { exe })
+        val formats = setOf(testExtension(id))
+        openWith.configure(formats)
+        if (reason == Removal.UpgradeFromLegacy) {
+            openWith.configure(emptySet())
+            check(!Registry.registryKeyExists(HKEY_CURRENT_USER, "Software\\Classes\\$id"))
+            openWith.configure(formats)
+        }
         var installs = 0
         var notices = 0
         var dismissed = 0
@@ -89,10 +125,17 @@ internal class PluginFixture {
             feature.configure(true)
             check(installs == 2 && notices == 1) { "Only a user switch-on should show the notice" }
         }
+        openWith.stop(updating = reason == Removal.Update)
         feature.stop(updating = reason == Removal.Update)
         check(dismissed == notices)
         // PF4J can still stop this instance during the following disable.
-        if (reason == Removal.Update) feature.stop(updating = false)
-        return Runnable { feature.revoke() }
+        if (reason == Removal.Update) {
+            feature.stop(updating = false)
+            openWith.stop(updating = false)
+        }
+        return Runnable {
+            openWith.revoke()
+            feature.revoke()
+        }
     }
 }

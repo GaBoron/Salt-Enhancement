@@ -3,20 +3,17 @@ package dev.gaboron.enhancement.smtc
 import com.xuncorp.spw.workshop.api.Channel
 import com.xuncorp.spw.workshop.api.PluginContext
 import com.xuncorp.spw.workshop.api.WorkshopApi
-import org.pf4j.PluginClassLoader
-import org.pf4j.PluginManager
+import dev.gaboron.enhancement.PluginRemovalListener
 import org.pf4j.PluginState
-import org.pf4j.PluginStateEvent
-import org.pf4j.PluginStateListener
 
 /** A normal SPW shutdown keeps the identity. A switch-off, disable or delete restores the original. */
 internal class SmtcFix(
     private val context: PluginContext,
     private val showNotice: () -> AutoCloseable = { RestartPrompt().apply { show() } },
     private val install: () -> ShellIdentityRegistration = { ShellIdentityRegistration.install() }
-) : PluginStateListener {
+) {
     private val log = System.getLogger(javaClass.name)
-    private var manager: PluginManager? = null
+    private val removal = PluginRemovalListener(context.pluginId, ::revoke)
     // null means we haven't read this instance's saved configuration yet.
     private var requested: Boolean? = null
     private var registration: ShellIdentityRegistration? = null
@@ -37,7 +34,7 @@ internal class SmtcFix(
             return
         }
         val identity = try {
-            val plugins = manager ?: subscribe()
+            val plugins = removal.subscribe()
             if (plugins.getPlugin("spw-smtc-fix")?.pluginState == PluginState.STARTED) {
                 warn("请先停用 SPW SMTC Fix，再重新打开 SMTC 修复开关。")
                 return
@@ -56,29 +53,6 @@ internal class SmtcFix(
                 warn("SMTC 修复已完成，请手动重启椒盐。")
                 null
             }
-        }
-    }
-
-    // Workshop constructs SpwPlugin with a context and leaves PF4J's wrapper unset.
-    private fun subscribe(): PluginManager {
-        val loader = javaClass.classLoader as PluginClassLoader
-        val field = PluginClassLoader::class.java.getDeclaredField("pluginManager")
-        check(field.trySetAccessible())
-        val plugins = field.get(loader) as PluginManager
-        plugins.addPluginStateListener(this)
-        manager = plugins
-        return plugins
-    }
-
-    override fun pluginStateChanged(event: PluginStateEvent) {
-        if (event.plugin.pluginId != context.pluginId) return
-        // Enum switch tables may be loaded too late, after PF4J has closed the class loader.
-        if (event.pluginState == PluginState.DISABLED) {
-            revoke()
-        } else if (event.pluginState == PluginState.UNLOADED) {
-            // PF4J iterates the listener list while holding the manager monitor.
-            val plugins = manager ?: return
-            Thread.startVirtualThread { plugins.removePluginStateListener(this) }
         }
     }
 
