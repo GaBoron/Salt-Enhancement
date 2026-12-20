@@ -14,6 +14,7 @@ import com.xuncorp.spw.workshop.api.hook.HookRegistrar
 import com.xuncorp.spw.workshop.api.hook.UiHookCall
 
 internal class CompactSidebar(private val host: SidebarBindings) : AutoCloseable {
+    val style get() = host.style
     private val handles = mutableListOf<AutoCloseable>()
     private var active by mutableStateOf(true)
 
@@ -24,7 +25,6 @@ internal class CompactSidebar(private val host: SidebarBindings) : AutoCloseable
             )
         }
         try {
-            replace(host.provider) { SidebarPane(it.arguments) }
             replace(host.content) { Content(it.arguments) }
             replace(host.surface) { call ->
                 Pane {
@@ -82,22 +82,6 @@ internal class CompactSidebar(private val host: SidebarBindings) : AutoCloseable
         }
     }
 
-    @Composable
-    @Suppress("UNCHECKED_CAST")
-    internal fun SidebarPane(args: List<Any?>) {
-        // The host still invokes Sidebar in its hidden overlay. Only compose the visible list.
-        val mode = LocalPane.current
-        if (mode == PaneMode.HiddenOverlay) return
-        val values = args[0] as Array<ProvidedValue<*>>
-        val content = args[1] as @Composable () -> Unit
-        CompositionLocalProvider(*values) {
-            val local = values.first().compositionLocal as ProvidableCompositionLocal<Any>
-            val style = local.current
-            val effective = if (mode == PaneMode.Icons) remember(style) { host.style.iconsOnly(style) } else style
-            CompositionLocalProvider(local provides effective, content = content)
-        }
-    }
-
     override fun close() {
         active = false
         var failure: Throwable? = null
@@ -112,9 +96,9 @@ internal class CompactSidebar(private val host: SidebarBindings) : AutoCloseable
         failure?.let { throw it }
     }
 
-    private enum class PaneMode { Original, HiddenOverlay, Icons }
+    internal enum class PaneMode { Original, HiddenOverlay, Icons }
 
-    private companion object {
+    internal companion object {
         val LocalPane = compositionLocalOf { PaneMode.Original }
     }
 }

@@ -30,6 +30,13 @@
           "title": "收起侧栏时保留图标",
           "summary": "收起后可直接点击图标切换页面。再次点击侧栏按钮可展开文字。需要 Hook 权限。",
           "default_value": false
+        },
+        {
+          "type": "switch",
+          "key": "sidebar_line_icons",
+          "title": "纯色线条图标",
+          "summary": "将侧栏导航图标重绘为跟随主题的单色线条，包括使用侧栏标准布局的插件图标。保留歌单封面。需要 Hook 权限。",
+          "default_value": false
         }
       ]
     },

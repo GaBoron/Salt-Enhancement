@@ -22,7 +22,6 @@ internal class Site(val method: Method, val caller: String) {
 internal class SidebarBindings private constructor(
     val surface: Site,
     val content: Site,
-    val provider: Site,
     val sidebar: Method,
     val titleHeight: Dp,
     val miniPlayer: ProvidableCompositionLocal<Any>,
@@ -36,7 +35,7 @@ internal class SidebarBindings private constructor(
     fun isExpanded(state: Any) = expandedGetter.invoke(state) as Boolean
 
     companion object {
-        fun resolve(host: Class<*>): SidebarBindings = with(DesktopUi(host)) {
+        fun resolve(ui: DesktopUi): SidebarBindings = with(ui) {
             val surface = marked("surface.MainSurface")
             val content = marked("NavigationContent")
             val sidebar = marked("sidebar.Sidebar")
@@ -68,12 +67,6 @@ internal class SidebarBindings private constructor(
                     it.type().equalsString("()F")
             }.target()
             check(miniPlayer.genericReturnType.typeName.endsWith("<${bottomInset.declaringClass.name}>"))
-            val provider = sidebar.calls().single {
-                it.owner().asInternalName() == "androidx/compose/runtime/CompositionLocalKt" &&
-                    it.name().equalsString("CompositionLocalProvider") &&
-                    it.type().equalsString("([Landroidx/compose/runtime/ProvidedValue;Lkotlin/jvm/functions/Function2;Landroidx/compose/runtime/Composer;I)V")
-            }.target()
-
             // MainSurface reads the navigation state and optional gesture width, then animates SidebarWidth.
             val calls = surface.calls()
             val locals = calls.filter { it.type().equalsString("()Landroidx/compose/runtime/ProvidableCompositionLocal;") }
@@ -88,7 +81,6 @@ internal class SidebarBindings private constructor(
             SidebarBindings(
                 Site(surfaceMethod, window.owner().replace('/', '.')),
                 Site(contentMethod, surfaceMethod.declaringClass.name),
-                Site(provider, sidebar.owner().replace('/', '.')),
                 sidebarMethod, titleHeight.dp,
                 miniPlayer.invoke(null) as ProvidableCompositionLocal<Any>, bottomInset,
                 locals[0].target().invoke(null) as ProvidableCompositionLocal<Any>,
@@ -115,6 +107,16 @@ internal class DesktopUi(host: Class<*>) {
         return methods.singleOrNull { method ->
             method.code().get().any { it is ConstantInstruction && it.constantValue().toString().startsWith(marker) }
         } ?: error("找不到唯一的 SPW 界面入口 $name")
+    }
+
+    fun sidebarProvider(): Site {
+        val sidebar = marked("sidebar.Sidebar")
+        val provider = sidebar.calls().single {
+            it.owner().asInternalName() == "androidx/compose/runtime/CompositionLocalKt" &&
+                it.name().equalsString("CompositionLocalProvider") &&
+                it.type().equalsString("([Landroidx/compose/runtime/ProvidedValue;Lkotlin/jvm/functions/Function2;Landroidx/compose/runtime/Composer;I)V")
+        }.target()
+        return Site(provider, sidebar.owner().replace('/', '.'))
     }
 
     private fun resolve(owner: String, name: String, descriptor: String): Method {

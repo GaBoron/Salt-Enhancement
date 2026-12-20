@@ -3,6 +3,7 @@
 package dev.gaboron.enhancement.sidebar
 
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -11,13 +12,16 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.moriafly.salt.ui.SaltTheme
 import com.xuncorp.spw.workshop.api.WorkshopApi
 import org.jetbrains.skia.Bitmap
 import java.lang.classfile.ClassFile
@@ -25,36 +29,56 @@ import java.lang.classfile.Instruction
 import java.lang.classfile.instruction.ConstantInstruction
 import java.lang.classfile.instruction.InvokeInstruction
 import java.lang.invoke.MethodType
+import java.lang.reflect.Method
 import java.net.JarURLConnection
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 fun main() {
-    val host = SidebarBindings.resolve(WorkshopApi::class.java)
-    println("SPW pane width: ${host.expandedWidth}")
-    checkWorkshopSites(host)
     val ui = DesktopUi(WorkshopApi::class.java)
-    for (density in listOf(1f, 1.25f, 1.5f, 2f)) renderRows(host, ui, density)
+    val host = SidebarBindings.resolve(ui)
+    println("SPW pane width: ${host.expandedWidth}")
+    val icons = IconBindings.resolve(ui)
+    checkWorkshopSites(host, ui.sidebarProvider(), icons)
+    for (density in listOf(1f, 1.25f, 1.5f, 2f)) {
+        renderLineIcons(ui, icons, density)
+        renderRows(host, ui, icons, density)
+    }
 }
 
 // Resolve with the installed Workshop's own call-site checks, without registering a live hook.
-private fun checkWorkshopSites(host: SidebarBindings) {
+private fun checkWorkshopSites(host: SidebarBindings, provider: Site, icons: IconBindings) {
     val api = WorkshopApi::class.java
     val connection = api.getResource("WorkshopApi.class")!!.openConnection() as JarURLConnection
     connection.useCaches = false
-    val resolver = connection.jarFile.use { jar ->
+    val types = connection.jarFile.use { jar ->
         jar.entries().asSequence().map { it.name }
             .filter { it.startsWith("com/xuncorp/voxzen/workshop/hooks/") && it.endsWith(".class") && '$' !in it }
             .map { api.classLoader.loadClass(it.removeSuffix(".class").replace('/', '.')) }
-            .single { type -> type.methods.any { it.parameterTypes.toList() == lookupTypes } }
+            .toList()
     }
+    val resolver = types.single { type -> type.methods.any { it.parameterTypes.toList() == lookupTypes } }
     val instance = resolver.fields.single { it.type == resolver }.get(null)
     val lookup = resolver.declaredMethods.single { it.parameterTypes.toList() == lookupTypes }
-    for (site in listOf(host.surface, host.content, host.provider)) {
+    for (site in listOf(host.surface, host.content, provider)) {
         lookup.invoke(instance, site.method.declaringClass.name, site.method.name, site.caller, site.parameters)
         checkReplacement(site)
     }
-    println("Workshop resolved all sidebar call sites")
+    val lookupMethod = resolver.declaredMethods.single {
+        it.parameterTypes.toList() == listOf(String::class.java, String::class.java, List::class.java)
+    }
+    val transformer = types.flatMap { it.constructors.toList() }.single {
+        it.parameterTypes.toList() == listOf(Method::class.java)
+    }
+    val transform = transformer.declaringClass.methods.single { it.returnType == ByteArray::class.java }
+    for (method in listOf(icons.slot, icons.size)) {
+        val type = method.declaringClass
+        lookupMethod.invoke(instance, type.name, method.name, method.parameterTypes.map { it.name })
+        val bytes = type.getResourceAsStream("/" + type.name.replace('.', '/') + ".class")!!.use { it.readBytes() }
+        val result = transform.invoke(transformer.newInstance(method), type.name, bytes) as ByteArray
+        check("WorkshopHookBridge" in result.toString(Charsets.ISO_8859_1)) { "Hook failed for $method" }
+    }
+    println("Workshop resolved the sidebar call sites and transformed the icon methods")
 }
 
 // Resolution alone can succeed even when Workshop takes the native fallback for a nonzero default mask.
@@ -79,9 +103,91 @@ private fun checkReplacement(site: Site) {
 
 private val lookupTypes = listOf(String::class.java, String::class.java, String::class.java, List::class.java)
 
+// Reproduce the native icon slot with the modifier that the size hook returns.
+// Insert the second icon after enabling, then change its drawing without replacing the row.
 @Suppress("UNCHECKED_CAST")
-private fun renderRows(host: SidebarBindings, ui: DesktopUi, density: Float) {
+private fun renderLineIcons(ui: DesktopUi, bindings: IconBindings, density: Float) {
+    val factory = with(ui) { marked("sidebar.sidebarItemStyle").target() }
+    val layout = factory.declaringClass
+    val local = layout.declaredMethods.single {
+        it.parameterCount == 0 && it.returnType == ProvidableCompositionLocal::class.java
+    }.invoke(null) as ProvidableCompositionLocal<Any>
+    val icons = SidebarIcons(bindings)
+    var enabled by mutableStateOf(false)
+    var inserted by mutableStateOf(false)
+    var detail by mutableStateOf(false)
+    var foreground = 0
+    val width = (28 * density).roundToInt()
+    val scene = ImageComposeScene(width * 2, width, Density(density)) {
+        val style = factory.invoke(null, currentComposer)
+        foreground = SaltTheme.colors.text.toArgb()
+        val content: @Composable () -> Unit = {
+            val metrics = bindings.metrics.invoke(local.current)
+            val size = bindings.slot.invoke(metrics) as Long
+            fun slot(): Modifier {
+                icons.markSlot(metrics, size)
+                val result = bindings.size.invoke(null, Modifier, size) as Modifier
+                val target = checkNotNull(icons.takeSlot(Modifier, size))
+                check(icons.takeSlot(Modifier, size) == null) { "Unrelated size modifier captured" }
+                return result.withLineIcon(target)
+            }
+            Row {
+                Box(slot(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                    Box(Modifier.size(20.dp).background(Color.Red))
+                }
+                if (inserted) {
+                    Box(slot(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                        Canvas(Modifier.size(20.dp)) {
+                            drawCircle(Color.Blue)
+                            if (detail) {
+                                drawRect(Color.White, Offset(8.dp.toPx(), 6.dp.toPx()), Size(4.dp.toPx(), 8.dp.toPx()))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        SidebarPane(listOf(arrayOf(local provides style), content), null, if (enabled) icons else null)
+    }
+    fun scan(): List<Int> = scene.render().use { image ->
+        Bitmap.makeFromImage(image).use { pixels ->
+            List(width * 2) { pixels.getColor(it, width / 2) }
+        }
+    }
+    try {
+        val original = scan()
+        check(original[width / 2] == 0xffff0000.toInt())
+        enabled = true
+        val first = scan()
+        check(first[width / 2] == 0 && first.any { it ushr 24 > 200 })
+        inserted = true
+        val second = scan()
+        check(second.take(width) == first.take(width) && second[width + width / 2] == 0)
+        check(second.drop(width).any { it ushr 24 > 180 })
+        detail = true
+        val detailed = scan()
+        check(detailed.subList(width + width / 3, width + 2 * width / 3).any { it ushr 24 > 180 })
+        // Skia rounds the color channels when unpremultiplying antialiased pixels.
+        for (pixel in detailed.filter { it ushr 24 > 180 }) {
+            for (shift in listOf(0, 8, 16)) {
+                check(abs((pixel shr shift and 255) - (foreground shr shift and 255)) <= 1) {
+                    "Unexpected icon color ${pixel.toUInt().toString(16)} for ${foreground.toUInt().toString(16)}"
+                }
+            }
+        }
+        enabled = false
+        val restored = scan()
+        check(restored.take(width) == original.take(width) && restored[width + width / 2] == 0xffffffff.toInt())
+    } finally {
+        scene.close()
+    }
+    println("Line icons, dynamic insertion, inner detail and restoration passed at density $density")
+}
+
+@Suppress("UNCHECKED_CAST")
+private fun renderRows(host: SidebarBindings, ui: DesktopUi, bindings: IconBindings, density: Float) {
     val sidebar = CompactSidebar(host)
+    val icons = SidebarIcons(bindings)
     val styleFactory = with(ui) { marked("sidebar.sidebarItemStyle").target() }
     val caption = with(ui) { marked("titlebar.SidebarCaptionButton").target() }
     val layout = styleFactory.declaringClass
@@ -130,7 +236,7 @@ private fun renderRows(host: SidebarBindings, ui: DesktopUi, density: Float) {
                             val currentStyle = styleLocal.current
                             val metrics = playlistMetrics.invoke(null, platform.invoke(currentStyle), dimensions.invoke(currentStyle))
                             val cover: @Composable BoxScope.() -> Unit = {
-                                Box(Modifier.size(28.dp).background(Color.Blue).onGloballyPositioned {
+                                Box(Modifier.size(28.dp).withLineIcon(metrics).background(Color.Blue).onGloballyPositioned {
                                     playlistCenter = (it.positionInWindow() + Offset(it.size.width / 2f, it.size.height / 2f)) / density
                                 })
                             }
@@ -140,11 +246,11 @@ private fun renderRows(host: SidebarBindings, ui: DesktopUi, density: Float) {
                     }
                     val args = listOf(arrayOf(styleLocal provides style), content)
                     sidebar.PinnedNavigation(page = { visible = it.value }) {
-                        sidebar.SidebarPane(args)
+                        SidebarPane(args, sidebar, icons)
                     }
                     if (overlayWidth == 0f) {
                         val hidden: @Composable () -> Unit = { error("Duplicate overlay content") }
-                        sidebar.SidebarPane(listOf(args[0], hidden))
+                        SidebarPane(listOf(args[0], hidden), sidebar, null)
                     }
                 }
                 // Windows places the collapsed button after a 40 dp logo and two 4 dp spacers.

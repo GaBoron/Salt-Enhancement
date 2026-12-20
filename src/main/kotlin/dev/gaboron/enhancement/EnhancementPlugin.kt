@@ -10,15 +10,14 @@ import com.xuncorp.spw.workshop.api.config.ConfigHelper
 import com.xuncorp.spw.workshop.api.config.ConfigManager
 import dev.gaboron.enhancement.audio.AudioFormats
 import dev.gaboron.enhancement.audio.AudioImport
-import dev.gaboron.enhancement.sidebar.CompactSidebar
-import dev.gaboron.enhancement.sidebar.SidebarBindings
+import dev.gaboron.enhancement.sidebar.SidebarEnhancements
 import dev.gaboron.enhancement.smtc.SmtcFix
 import java.util.function.Consumer
 
 class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     private var settings: ConfigManager? = null
     private var audio: AudioImport? = null
-    private var sidebar: CompactSidebar? = null
+    private var sidebar: SidebarEnhancements? = null
     private val smtc = SmtcFix(context)
     private val listener = Consumer<ConfigHelper> { if (it.reload()) applySettings(it) }
 
@@ -42,7 +41,8 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         smtc.configure(config.get("smtc_identity", false))
         val formats = AudioFormats(config.get("extra_audio", false), config.get("audio_containers", false))
         val compact = config.get("compact_sidebar", false)
-        if ((compact || formats.extensions.isNotEmpty()) &&
+        val lineIcons = config.get("sidebar_line_icons", false)
+        if ((compact || lineIcons || formats.extensions.isNotEmpty()) &&
             !WorkshopApi.manager.isPermissionGranted(PluginPermission.CLASS_TRANSFORM)
         ) {
             removeAudio()
@@ -51,7 +51,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             return
         }
         configureAudio(formats)
-        configureSidebar(compact)
+        configureSidebar(compact, lineIcons)
     }
 
     private fun configureAudio(formats: AudioFormats) {
@@ -75,19 +75,18 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         audio = null
     }
 
-    private fun configureSidebar(enabled: Boolean) {
-        if (enabled == (sidebar != null)) return
-        if (!enabled) {
+    private fun configureSidebar(compact: Boolean, lineIcons: Boolean) {
+        if (!compact && !lineIcons) {
             removeSidebar()
             return
         }
         try {
-            val bindings = SidebarBindings.resolve(WorkshopApi::class.java)
-            sidebar = CompactSidebar(bindings).also { it.install(WorkshopApi.hookRegistrar) }
+            val current = sidebar ?: SidebarEnhancements(WorkshopApi.hookRegistrar).also { sidebar = it }
+            current.configure(compact, lineIcons)
         } catch (failure: Exception) {
-            reportUnavailable("紧凑侧栏", failure)
+            reportUnavailable("侧栏增强", failure)
         } catch (failure: LinkageError) {
-            reportUnavailable("紧凑侧栏", failure)
+            reportUnavailable("侧栏增强", failure)
         }
     }
 
