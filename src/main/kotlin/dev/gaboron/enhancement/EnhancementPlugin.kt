@@ -78,6 +78,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         val compact = config.get("compact_sidebar", false)
         val lineIcons = config.get("sidebar_line_icons", false)
         val rightGap = config.get("player_bar_right_gap", false)
+        val showBarLyrics = config.get("player_bar_lyrics", false)
         val smooth = config.get("smooth_progress", false)
         val showDevices = config.get("volume_output_devices", false)
         val textMode = PlayerBarTextMode.select(
@@ -88,8 +89,9 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         val showSmtcLyrics = config.get("smtc_lyrics", false)
         val awake = config.get("player_keep_awake", false)
         val checkUpdates = pluginContext.spwChannel == Channel.MS && config.get("check_plugin_updates", false)
-        val needsHook = compact || lineIcons || rightGap || smooth || textMode != PlayerBarTextMode.Native ||
-            showDevices || copyFormats || showSmtcLyrics || awake || checkUpdates || formats.extensions.isNotEmpty()
+        val needsHook = compact || lineIcons || rightGap || smooth || showBarLyrics ||
+            textMode != PlayerBarTextMode.Native || showDevices || copyFormats || showSmtcLyrics ||
+            awake || checkUpdates || formats.extensions.isNotEmpty()
         val canHook = !needsHook || WorkshopApi.manager.isPermissionGranted(PluginPermission.CLASS_TRANSFORM)
         configureSmtcLyrics(showSmtcLyrics && canHook)
         configurePluginUpdates(checkUpdates && canHook)
@@ -109,7 +111,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         }
         configureKeepAwake(awake)
         configurePlayerBar(rightGap)
-        configurePlayerBarText(textMode)
+        configurePlayerBarText(textMode, showBarLyrics)
         configureSmoothProgress(smooth)
         configureVolumeDevices(showDevices)
         configureLyricsCopy(copyFormats)
@@ -227,11 +229,12 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         playerBar = null
     }
 
-    private fun configurePlayerBarText(mode: PlayerBarTextMode) {
-        if (mode == PlayerBarTextMode.Native) return removePlayerBarText()
+    private fun configurePlayerBarText(mode: PlayerBarTextMode, lyrics: Boolean) {
+        if (mode == PlayerBarTextMode.Native && !lyrics) return removePlayerBarText()
         try {
             val current = playerBarText ?: PlayerBarText(mode).also { it.install(WorkshopApi.hookRegistrar) }
             current.mode = mode
+            current.showLyrics = lyrics
             playerBarText = current
         } catch (failure: Exception) {
             reportUnavailable("迷你播放条歌曲信息", failure)

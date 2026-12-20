@@ -21,6 +21,7 @@ import com.xuncorp.spw.workshop.api.WorkshopApi
 import dev.gaboron.enhancement.ui.DesktopUi
 import dev.gaboron.enhancement.ui.TestNavigation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.jetbrains.skia.Bitmap
 import kotlin.math.roundToInt
 
@@ -40,11 +41,11 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
     )
     val geometry = with(ui) { marked("rememberMiniPlayerCapsuleGeometry").target().returnType }
         .constructors.single().newInstance(1f, false, 0f, 0.toByte())
-    val text = PlayerBarText(PlayerBarTextMode.select(marquee = true, expand = false))
+    val documents = MutableStateFlow<Any?>(null)
+    val text = PlayerBarText(PlayerBarTextMode.Native) { documents }
     var alpha by mutableFloatStateOf(1f)
     var barWidth by mutableIntStateOf(800)
     val long = "All The Times (Mandarin Version) - A Long Title"
-    loadTrack(long, "short")
     val width = (800 * scale).roundToInt()
     val height = (64 * scale).roundToInt()
     val scene = ImageComposeScene(width, height, Density(scale)) {
@@ -77,7 +78,9 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
                 fun ink(lines: IntRange) = buildList {
                     for (y in lines) for (x in 0 until width) {
                         if (bmp.getColor(x, y) ushr 24 > 30) {
-                            check(x >= 74 * scale && x < end * scale) { "Text outside the expected area at $x, $y" }
+                            if (currentSheet == sheet) {
+                                check(x >= 74 * scale && x < end * scale) { "Text outside the expected area at $x, $y" }
+                            }
                             add(y * width + x)
                         }
                     }
@@ -87,6 +90,12 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
         }
     }
     try {
+        checkPlayerBarLyrics(text, documents, { currentSheet = if (it) expandedSheet else sheet }) {
+            repeat(12) { advance(100) }
+            frame()
+        }
+        text.mode = PlayerBarTextMode.select(marquee = true, expand = false)
+        loadTrack(long, "short")
         repeat(3) { advance() }
         val start = frame()
         check(start.title.isNotEmpty() && start.artist.isNotEmpty())
@@ -201,4 +210,4 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
     }
 }
 
-private data class Labels(val title: List<Int>, val artist: List<Int>)
+internal data class Labels(val title: List<Int>, val artist: List<Int>)

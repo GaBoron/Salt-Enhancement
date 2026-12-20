@@ -107,6 +107,13 @@
       "preferences": [
         {
           "type": "switch",
+          "key": "player_bar_lyrics",
+          "title": "在播放控件中显示歌词",
+          "summary": "第一行显示当前歌词，第二行显示「歌名 - 歌手」。打开歌词页或没有当前歌词时恢复原样。需要 Hook 权限。",
+          "default_value": false
+        },
+        {
+          "type": "switch",
           "key": "player_bar_marquee",
           "title": "循环滚动过长的歌名和歌手",
           "summary": "歌名和歌手分别滚动，能完整显示的行保持静止。需要 Hook 权限。",

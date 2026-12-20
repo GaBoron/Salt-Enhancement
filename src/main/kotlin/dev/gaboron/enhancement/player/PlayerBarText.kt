@@ -29,6 +29,7 @@ import androidx.compose.ui.util.lerp
 import com.xuncorp.spw.workshop.api.WorkshopApi
 import com.xuncorp.spw.workshop.api.hook.HookRegistrar
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -44,10 +45,14 @@ internal enum class PlayerBarTextMode {
     }
 }
 
-internal class PlayerBarText(initial: PlayerBarTextMode) : AutoCloseable {
+internal class PlayerBarText(
+    initial: PlayerBarTextMode,
+    private val documents: () -> StateFlow<*> = { PlayerLyrics.content() }
+) : AutoCloseable {
     private val nodes = PlayerBarNodes()
     private var hook: AutoCloseable? = null
     var mode by mutableStateOf(initial)
+    var showLyrics by mutableStateOf(false)
 
     @Suppress("UNCHECKED_CAST")
     fun install(registrar: HookRegistrar) {
@@ -60,7 +65,7 @@ internal class PlayerBarText(initial: PlayerBarTextMode) : AutoCloseable {
     @Composable
     fun Decorate(controlsAlpha: () -> Float) {
         val current = mode
-        if (current == PlayerBarTextMode.Native) return
+        if (current == PlayerBarTextMode.Native && !showLyrics) return
         val scope = rememberCoroutineScope()
         val expansion = if (current == PlayerBarTextMode.Expand) {
             remember(controlsAlpha) { TextExpansion(controlsAlpha) }
@@ -72,15 +77,19 @@ internal class PlayerBarText(initial: PlayerBarTextMode) : AutoCloseable {
                 else expansion.progress.snapTo(0f)
             }
         }
-        val labels = remember(expansion) { TrackLabels(nodes, scope, expansion) }
+        val labels = remember(current, expansion) {
+            TrackLabels(nodes, scope, expansion, current == PlayerBarTextMode.Marquee)
+        }
+        val lyric = if (showLyrics && labels.collapsed) currentBarLyric(documents) else null
         // The native menu and the optional right-gap replacement both end in the bar's Row.
         // Wait for the cover and its children to be attached before reading their modifiers.
         currentComposer.apply<TrackLabels, Any>(labels) { it.row = this as? LayoutInfo }
-        SideEffect { labels.attach() }
+        SideEffect { labels.attach(lyric) }
         DisposableEffect(labels) { onDispose { labels.close() } }
     }
 
     override fun close() {
+        showLyrics = false
         mode = PlayerBarTextMode.Native
         val handle = hook ?: return
         hook = null
@@ -93,7 +102,8 @@ internal class PlayerBarText(initial: PlayerBarTextMode) : AutoCloseable {
 private class TrackLabels(
     private val nodes: PlayerBarNodes,
     scope: CoroutineScope,
-    private val expansion: TextExpansion?
+    private val expansion: TextExpansion?,
+    private val marquee: Boolean
 ) {
     private val watch = WatchReplacement {
         scope.launch {
@@ -103,18 +113,22 @@ private class TrackLabels(
         }
     }
     var row: LayoutInfo? = null
+    var collapsed by mutableStateOf(false)
+        private set
+    private var lyric: BarLyric? = null
     private val column = Decoration(nodes)
     private val title = Decoration(nodes)
     private val artist = Decoration(nodes)
-    private fun display(line: Decoration) = if (expansion == null) {
-        watch.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1200, repeatDelayMillis = 1200)
-    } else {
-        watch.expandText(expansion, line)
+    private fun display(line: Decoration) = when {
+        expansion != null -> watch.expandText(expansion, line)
+        marquee -> watch.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1200, repeatDelayMillis = 1200)
+        else -> watch
     }
     private val titleDisplay = display(title)
     private val artistDisplay = display(artist)
 
-    fun attach(): Unit = with(nodes) {
+    fun attach(current: BarLyric? = lyric): Unit = with(nodes) {
+        lyric = current
         val bar = row?.takeIf { it.isAttached } ?: return
         val cover = bar.childrenInfo.firstOrNull() ?: return
         val info = cover.childrenInfo.lastOrNull() ?: return
@@ -136,12 +150,14 @@ private class TrackLabels(
         // The collapsed cover reserves space for artwork before the text column.
         // The expanded player has a seek bar instead of an artist.
         val labels = if (cover.childrenInfo.size == 2) info.findLabels() else null
-        title.applyTo(labels?.first(), titleDisplay)
+        collapsed = labels != null
+        title.applyTo(labels?.first(), titleDisplay, lyric?.text)
 
         // Each AnimatedContent slot wraps either the artist or the row of mouse hints.
         val slot = labels?.last()?.childrenInfo?.lastOrNull()
         val secondary = slot?.childrenInfo?.singleOrNull()
-        artist.applyTo(secondary, if (secondary?.hasText == true) artistDisplay else watch)
+        if (secondary?.hasText == true) artist.applyTo(secondary, artistDisplay, lyric?.subtitle)
+        else artist.applyTo(secondary, watch)
     }
 
     fun close() {
@@ -226,30 +242,37 @@ private class Decoration(private val nodes: PlayerBarNodes) {
     private var target: LayoutInfo? = null
     private var original: Modifier = Modifier
     private var applied: Modifier = Modifier
+    private val substitution = BarTextSubstitution()
 
     fun owns(node: LayoutInfo) = target === node && with(nodes) { node.modifier === applied }
 
     fun lineEnd(): Float? = with(nodes) {
+        // GetTextLayoutResult describes the original label even during substitution.
+        if (substitution.active) return null
         val read = target?.config?.getOrNull(SemanticsActions.GetTextLayoutResult)?.action ?: return null
         val results = mutableListOf<TextLayoutResult>()
         if (read(results)) results.firstOrNull()?.getLineRight(0) else null
     }
 
-    fun applyTo(node: LayoutInfo?, extra: Modifier): Unit = with(nodes) {
-        if (node != null && owns(node)) return
-        restore()
-        if (node == null) return
-        original = node.modifier
-        applied = extra.then(original)
-        target = node
-        node.modifier = applied
+    fun applyTo(node: LayoutInfo?, extra: Modifier, text: String? = null): Unit = with(nodes) {
+        if (node == null) return restore()
+        if (!owns(node)) {
+            restore()
+            original = node.modifier
+            applied = extra.then(original)
+            target = node
+            node.modifier = applied
+        }
+        if (text != null || substitution.active) substitution.show(node.config, text)
     }
 
     fun restore(): Unit = with(nodes) {
         val previous = target ?: return
-        if (previous.isAttached && !previous.isDeactivated && owns(previous)) {
-            previous.modifier = original
+        if (previous.isAttached && !previous.isDeactivated) {
+            if (substitution.active) substitution.show(previous.config, null)
+            if (owns(previous)) previous.modifier = original
         }
+        substitution.forget()
         target = null
         original = Modifier
         applied = Modifier

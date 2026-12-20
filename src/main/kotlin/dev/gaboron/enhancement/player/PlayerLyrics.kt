@@ -17,9 +17,10 @@ internal object PlayerLyrics {
 
     // SPW renames these getters between builds. Probe with distinct constructor arguments.
     private val itemType = loader.loadClass("com.xuncorp.pisces.PiscesMediaItem")
-    private val sample = itemType.constructors.single().newInstance("source", "title", "", "", "", "")
+    private val sample = itemType.constructors.single().newInstance("source", "title", "artist", "", "", "")
     private val mediaId = stringGetter(sample, "source")
     private val mediaTitle by lazy { stringGetter(sample, "title") }
+    private val mediaArtist by lazy { stringGetter(sample, "artist") }
     private fun stringGetter(instance: Any, expected: String) = instance.javaClass.declaredMethods.single {
         it.parameterCount == 0 && it.returnType == String::class.java && it.invoke(instance) == expected
     }
@@ -51,6 +52,7 @@ internal object PlayerLyrics {
 
     fun trackId(item: Any) = mediaId.invoke(item) as String
     fun title(item: Any) = mediaTitle.invoke(item) as String
+    fun artist(item: Any) = mediaArtist.invoke(item) as String
 
     private fun documentFor(id: String, result: Any?): Any? =
         if (result != null && sourceId.invoke(result) == id) document.invoke(result) else null

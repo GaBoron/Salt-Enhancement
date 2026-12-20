@@ -40,6 +40,7 @@ fun main() = runBlocking {
         checkMenu(navigation, requests, width = 200, density = 1.25f)
         checkPlayerBarText(navigation, menuViewModelOwner(), scale = 1f)
         checkPlayerBarText(navigation, menuViewModelOwner(), scale = 1.25f)
+        checkBarLyricsSetting()
     } finally {
         collector.cancel()
     }
@@ -120,16 +121,20 @@ private fun menuViewModelOwner(): ProvidedValue<*> {
 }
 
 // Supply an in-memory item to SPW's playback monitor in this test JVM only.
-internal suspend fun loadTrack(title: String = "test", artist: String = "test") {
+internal suspend fun loadTrack(title: String? = "test", artist: String = "test", id: String = "test") {
     val type = Class.forName("com.xuncorp.voxzen.service.PlaybackMonitor")
     val monitor = type.getField("INSTANCE").get(null)
-    val item = Class.forName("com.xuncorp.pisces.PiscesMediaItem").constructors.single()
-        .newInstance("test", title, artist, "test", "test", "test")
+    val item = title?.let {
+        Class.forName("com.xuncorp.pisces.PiscesMediaItem").constructors.single()
+            .newInstance(id, it, artist, "test", "test", "test")
+    }
     val state = type.getMethod("getMediaItem").invoke(monitor) as StateFlow<*>
     val progress = type.getMethod("getProgress").invoke(monitor) as StateFlow<*>
     val update = type.methods.single { it.name.startsWith("updateRemotePlayback") }
-    val playback = update.parameterTypes.single().constructors.single { it.parameterCount == 6 }
-        .newInstance(item, progress.value, false, false, 1f, null)
+    val playback = item?.let { track ->
+        update.parameterTypes.single().constructors.single { it.parameterCount == 6 }
+            .newInstance(track, progress.value, false, false, 1f, null)
+    }
     update.invoke(monitor, playback)
     withTimeout(3000) { state.first { it === item } }
 }
