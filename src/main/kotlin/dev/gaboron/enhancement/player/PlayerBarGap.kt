@@ -69,14 +69,7 @@ internal class PlayerBarGap private constructor(
 
     companion object {
         fun resolve(host: Class<*>): PlayerBarGap {
-            val menuSite = with(DesktopUi(host, "player.mini")) {
-                val menu = marked("PlatformMiniPlayerTrailingContent").target()
-                val parameters = listOf(
-                    Function0::class.java, Modifier::class.java, Composer::class.java, Int::class.java, Int::class.java
-                )
-                check(menu.parameterTypes.toList() == parameters && menu.returnType == Void.TYPE)
-                Site(menu, marked("MiniPlayer").owner().replace('/', '.'))
-            }
+            val menuSite = playerBarMenu(host)
             val navigation = host.classLoader.loadClass("com.xuncorp.voxzen.ui.navigation.Navigator")
             val sheet = navigation.getMethod("getPlayerSheetState")
             val signature = MethodType.methodType(Unit::class.java, sheet.returnType, navigation).descriptorString()
@@ -93,4 +86,13 @@ internal class PlayerBarGap private constructor(
             }
         }
     }
+}
+
+internal fun playerBarMenu(host: Class<*>): Site = with(DesktopUi(host, "player.mini")) {
+    val menu = marked("PlatformMiniPlayerTrailingContent").target()
+    val parameters = listOf(
+        Function0::class.java, Modifier::class.java, Composer::class.java, Int::class.java, Int::class.java
+    )
+    check(menu.parameterTypes.toList() == parameters && menu.returnType == Void.TYPE)
+    Site(menu, marked("MiniPlayer").owner().replace('/', '.'))
 }

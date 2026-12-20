@@ -13,6 +13,7 @@ import dev.gaboron.enhancement.audio.AudioImport
 import dev.gaboron.enhancement.player.LyricsCopyMenu
 import dev.gaboron.enhancement.player.PlaybackPositionMemory
 import dev.gaboron.enhancement.player.PlayerBarGap
+import dev.gaboron.enhancement.player.PlayerBarText
 import dev.gaboron.enhancement.power.PlayerKeepAwake
 import dev.gaboron.enhancement.shortcuts.ExtraShortcuts
 import dev.gaboron.enhancement.sidebar.SidebarEnhancements
@@ -24,6 +25,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     private var audio: AudioImport? = null
     private var positionMemory: PlaybackPositionMemory? = null
     private var playerBar: PlayerBarGap? = null
+    private var playerBarText: PlayerBarText? = null
     private var lyricsCopy: LyricsCopyMenu? = null
     private var keepAwake: PlayerKeepAwake? = null
     private var sidebar: SidebarEnhancements? = null
@@ -55,15 +57,17 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         val compact = config.get("compact_sidebar", false)
         val lineIcons = config.get("sidebar_line_icons", false)
         val rightGap = config.get("player_bar_right_gap", false)
+        val marquee = config.get("player_bar_marquee", false)
         val copyFormats = config.get("lyrics_copy_formats", false)
         val awake = config.get("player_keep_awake", false)
-        if ((compact || lineIcons || rightGap || copyFormats || awake || formats.extensions.isNotEmpty()) &&
+        if ((compact || lineIcons || rightGap || marquee || copyFormats || awake || formats.extensions.isNotEmpty()) &&
             !WorkshopApi.manager.isPermissionGranted(PluginPermission.CLASS_TRANSFORM)
         ) {
             removeLyricsCopy()
             removeKeepAwake()
             removeAudio()
             removePlayerBar()
+            removePlayerBarText()
             removeSidebar()
             warn("请授予 Salt Enhancement 的 Hook 权限，然后重新启用插件。")
             return
@@ -71,6 +75,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         configureKeepAwake(awake)
         configureAudio(formats)
         configurePlayerBar(rightGap)
+        configurePlayerBarText(marquee)
         configureLyricsCopy(copyFormats)
         configureSidebar(compact, lineIcons, starting)
     }
@@ -136,6 +141,23 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     private fun removePlayerBar() {
         playerBar?.close()
         playerBar = null
+    }
+
+    private fun configurePlayerBarText(enabled: Boolean) {
+        if (!enabled) return removePlayerBarText()
+        if (playerBarText != null) return
+        try {
+            playerBarText = PlayerBarText().also { it.install(WorkshopApi.hookRegistrar) }
+        } catch (failure: Exception) {
+            reportUnavailable("迷你播放条歌曲信息", failure)
+        } catch (failure: LinkageError) {
+            reportUnavailable("迷你播放条歌曲信息", failure)
+        }
+    }
+
+    private fun removePlayerBarText() {
+        playerBarText?.close()
+        playerBarText = null
     }
 
     private fun configureLyricsCopy(enabled: Boolean) {
@@ -218,6 +240,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             smtc.stop(updating)
             removeAudio()
             removePlayerBar()
+            removePlayerBarText()
             removeSidebar()
         }
     }
