@@ -46,8 +46,11 @@ internal class DesktopUi(host: Class<*>, private val section: String = "main") {
     private fun desktopMethods(jar: JarFile): List<MethodModel> {
         val parser = ClassFile.of()
         val prefix = "com.xuncorp.voxzen.ui.$section."
-        // Desktop entry points are relocated into Compose UI. The player retains its package.
-        val directory = if (section == "main") "androidx/compose/ui/" else prefix.replace('.', '/')
+        // Desktop surfaces and player menus are relocated into Compose UI in SPW.
+        val directory = when (section) {
+            "main", "player.popup" -> "androidx/compose/ui/"
+            else -> prefix.replace('.', '/')
+        }
         return jar.entries().asSequence()
             .filter { it.name.startsWith(directory) && it.name.endsWith(".class") &&
                 it.name.lastIndexOf('/') == directory.lastIndex && '$' !in it.name }

@@ -41,6 +41,10 @@
 
 ## 播放页
 
+开启 **提供更多歌词复制格式** 后，在播放控件的「… → 更多歌词操作」中，除原有的 SPL 外，还可以选择纯文本、LRC、增强 LRC 或 TTML。
+
+纯文本不带时间戳，LRC 保留逐行时间，增强 LRC 和 TTML 还会保留可用的逐字时间。复制内容来自 SPW 当前加载的歌词，包含已有的副歌词。生成的 TTML 将译文和音译合在同一段副歌词中，无法还原原文件的声部等标记。
+
 开启 **前台播放页保持常亮** 后，SPW 主窗口在前台且播放页展开时，插件会请求 Windows 暂停因空闲触发的息屏、屏保、锁屏、睡眠和休眠。暂停歌曲时仍保持常亮。收起播放页、切到其他窗口、最小化或隐藏 SPW 后，系统恢复原有的空闲策略。
 
 此功能不改动电源计划。手动锁屏、主动睡眠和合盖操作仍然有效。系统安全策略或电池供电时的节能限制可能优先于[应用的电源请求](https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-powersetrequest)。
@@ -62,7 +66,7 @@ Steam 版在 Windows 媒体控制卡片中显示「未知应用」或缺少图�
 
 使用 JDK 25，在 Windows 上运行 `.\gradlew.bat plugin`。插件包位于 `build/libs/`。
 
-当前适配 SPW 1.20.0。将下面的路径替换为 SPW 安装目录下的 `app` 文件夹，即可检查快捷键、播放条点击、播放页常亮、侧栏布局和 SaltUI 重启弹窗。
+当前适配 SPW 1.20.0。将下面的路径替换为 SPW 安装目录下的 `app` 文件夹，即可检查快捷键、播放条点击、歌词复制、播放页常亮、侧栏布局和 SaltUI 重启弹窗。
 
 ```powershell
 .\gradlew.bat check "-PspwApp=D:\SteamLibrary\steamapps\common\Salt Player for Windows\app"

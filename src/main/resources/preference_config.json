@@ -66,6 +66,13 @@
       "preferences": [
         {
           "type": "switch",
+          "key": "lyrics_copy_formats",
+          "title": "提供更多歌词复制格式",
+          "summary": "在播放控件的「… → 更多歌词操作」中增加纯文本、LRC、增强 LRC 和 TTML，保留原有的 SPL 选项。需要 Hook 权限。",
+          "default_value": false
+        },
+        {
+          "type": "switch",
           "key": "player_keep_awake",
           "title": "前台播放页保持常亮",
           "summary": "播放页在前台展开时，临时阻止自动息屏、锁屏、睡眠和休眠，暂停时也生效。切到其他窗口、最小化或收起播放页后恢复。需要 Hook 权限。",

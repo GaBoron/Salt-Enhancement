@@ -60,6 +60,7 @@ fun hostCheck(name: String, entry: String, purpose: String) = tasks.register<Jav
 val checkSidebar = hostCheck("checkSidebar", "sidebar.SidebarChecksKt", "Check sidebar bindings and rendering")
 val checkShortcuts = hostCheck("checkShortcuts", "shortcuts.ShortcutChecksKt", "Check optional SPW keyboard actions")
 val checkPlayerBar = hostCheck("checkPlayerBar", "player.PlayerBarChecksKt", "Check player bar navigation and click targets")
+val checkLyricsCopy = hostCheck("checkLyricsCopy", "player.LyricsCopyChecksKt", "Check the SPW lyrics submenu and clipboard formats")
 val checkKeepAwake = hostCheck("checkKeepAwake", "power.KeepAwakeChecksKt", "Check foreground player power requests")
 val checkSmtc = hostCheck("checkSmtc", "smtc.RestartChecksKt", "Check the SaltUI manual restart notice")
 hostCheck("checkAudio", "audio.AudioChecksKt", "Check audio hooks and decode generated samples with SPW and FFmpeg")
@@ -67,6 +68,6 @@ hostCheck("identityCheck", "smtc.IdentityChecksKt", "Exercise temporary Windows 
 
 tasks.test {
     // The integration checks use SPW's own runtime in a separate JVM.
-    dependsOn(checkSidebar, checkPlayerBar, checkKeepAwake, checkShortcuts, checkSmtc)
+    dependsOn(checkSidebar, checkPlayerBar, checkLyricsCopy, checkKeepAwake, checkShortcuts, checkSmtc)
     enabled = false
 }

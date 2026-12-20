@@ -9,6 +9,7 @@ import java.lang.classfile.Instruction
 import java.lang.classfile.instruction.ConstantInstruction
 import java.lang.classfile.instruction.InvokeInstruction
 import java.lang.invoke.MethodType
+import java.lang.reflect.Method
 import java.net.JarURLConnection
 
 // Resolve and transform with the installed Workshop, without registering a live hook.
@@ -32,6 +33,23 @@ internal object WorkshopUi {
 
     fun resolve(site: Site): Any =
         lookup.invoke(instance, site.method.declaringClass.name, site.method.name, site.caller, site.parameters)
+
+    fun checkMethods(vararg methods: Method) {
+        val methodLookup = resolver.declaredMethods.single {
+            it.parameterTypes.toList() == listOf(String::class.java, String::class.java, List::class.java)
+        }
+        val transformer = types.flatMap { it.constructors.toList() }.single {
+            it.parameterTypes.toList() == listOf(Method::class.java)
+        }
+        val transform = transformer.declaringClass.methods.single { it.returnType == ByteArray::class.java }
+        for (method in methods) {
+            val type = method.declaringClass
+            methodLookup.invoke(instance, type.name, method.name, method.parameterTypes.map { it.name })
+            val bytes = type.getResourceAsStream("/" + type.name.replace('.', '/') + ".class")!!.use { it.readBytes() }
+            val result = transform.invoke(transformer.newInstance(method), type.name, bytes) as ByteArray
+            check("WorkshopHookBridge" in result.toString(Charsets.ISO_8859_1)) { "Hook failed for $method" }
+        }
+    }
 
     fun transform(site: Site, bytes: ByteArray): ByteArray {
         val resolved = resolve(site)

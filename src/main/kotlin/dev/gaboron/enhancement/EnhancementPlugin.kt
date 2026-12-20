@@ -10,6 +10,7 @@ import com.xuncorp.spw.workshop.api.config.ConfigHelper
 import com.xuncorp.spw.workshop.api.config.ConfigManager
 import dev.gaboron.enhancement.audio.AudioFormats
 import dev.gaboron.enhancement.audio.AudioImport
+import dev.gaboron.enhancement.player.LyricsCopyMenu
 import dev.gaboron.enhancement.player.PlayerBarGap
 import dev.gaboron.enhancement.power.PlayerKeepAwake
 import dev.gaboron.enhancement.shortcuts.ExtraShortcuts
@@ -21,6 +22,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     private var settings: ConfigManager? = null
     private var audio: AudioImport? = null
     private var playerBar: PlayerBarGap? = null
+    private var lyricsCopy: LyricsCopyMenu? = null
     private var keepAwake: PlayerKeepAwake? = null
     private var sidebar: SidebarEnhancements? = null
     private val smtc = SmtcFix(context)
@@ -50,10 +52,12 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         val compact = config.get("compact_sidebar", false)
         val lineIcons = config.get("sidebar_line_icons", false)
         val rightGap = config.get("player_bar_right_gap", false)
+        val copyFormats = config.get("lyrics_copy_formats", false)
         val awake = config.get("player_keep_awake", false)
-        if ((compact || lineIcons || rightGap || awake || formats.extensions.isNotEmpty()) &&
+        if ((compact || lineIcons || rightGap || copyFormats || awake || formats.extensions.isNotEmpty()) &&
             !WorkshopApi.manager.isPermissionGranted(PluginPermission.CLASS_TRANSFORM)
         ) {
+            removeLyricsCopy()
             removeKeepAwake()
             removeAudio()
             removePlayerBar()
@@ -64,6 +68,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         configureKeepAwake(awake)
         configureAudio(formats)
         configurePlayerBar(rightGap)
+        configureLyricsCopy(copyFormats)
         configureSidebar(compact, lineIcons)
     }
 
@@ -106,6 +111,23 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     private fun removePlayerBar() {
         playerBar?.close()
         playerBar = null
+    }
+
+    private fun configureLyricsCopy(enabled: Boolean) {
+        if (!enabled) return removeLyricsCopy()
+        if (lyricsCopy != null) return
+        try {
+            lyricsCopy = LyricsCopyMenu(::warn).also { it.install(WorkshopApi.hookRegistrar) }
+        } catch (failure: Exception) {
+            reportUnavailable("更多歌词复制格式", failure)
+        } catch (failure: LinkageError) {
+            reportUnavailable("更多歌词复制格式", failure)
+        }
+    }
+
+    private fun removeLyricsCopy() {
+        lyricsCopy?.close()
+        lyricsCopy = null
     }
 
     private fun configureKeepAwake(enabled: Boolean) {
@@ -163,6 +185,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         try {
             manager?.removeConfigChangeListener(listener)
         } finally {
+            removeLyricsCopy()
             removeKeepAwake()
             shortcuts.close()
             smtc.stop(updating)
