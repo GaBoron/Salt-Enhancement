@@ -31,7 +31,7 @@ spmod {
     PluginDescription = "为 SPW 提供易用性增强，可在配置菜单中按需开启各项功能。"
     PluginHasConfig = true
     PluginOpenSourceUrl = "https://github.com/GaBoron/Salt-Enhancement"
-    PluginPermissions = listOf(PluginPermission.CLASS_TRANSFORM)
+    PluginPermissions = listOf(PluginPermission.CLASS_TRANSFORM, PluginPermission.KEY_BINDINGS)
 }
 
 tasks.named<Zip>("plugin") {
@@ -58,12 +58,13 @@ fun hostCheck(name: String, entry: String, purpose: String) = tasks.register<Jav
 }
 
 val checkSidebar = hostCheck("checkSidebar", "sidebar.SidebarChecksKt", "Check sidebar bindings and rendering")
+val checkShortcuts = hostCheck("checkShortcuts", "shortcuts.ShortcutChecksKt", "Check optional SPW keyboard actions")
 val checkSmtc = hostCheck("checkSmtc", "smtc.RestartChecksKt", "Check the SaltUI manual restart notice")
 hostCheck("checkAudio", "audio.AudioChecksKt", "Check audio hooks and decode generated samples with SPW and FFmpeg")
 hostCheck("identityCheck", "smtc.IdentityChecksKt", "Exercise temporary Windows shortcuts and a unique HKCU test ID")
 
 tasks.test {
     // The integration checks use SPW's own runtime in a separate JVM.
-    dependsOn(checkSidebar, checkSmtc)
+    dependsOn(checkSidebar, checkShortcuts, checkSmtc)
     enabled = false
 }

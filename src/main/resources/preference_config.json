@@ -21,6 +21,19 @@
       ]
     },
     {
+      "title": "键盘快捷键",
+      "config": "enhancement.json",
+      "preferences": [
+        {
+          "type": "switch",
+          "key": "extra_shortcuts",
+          "title": "提供更多快捷键",
+          "summary": "可调速、切换播放模式、按歌词跳转或打开常用页面。请授予「允许注册快捷键」权限，开启后重新启用插件。默认不绑键，请在「设置 → 键盘快捷键」中分配。关闭后立即停用。",
+          "default_value": false
+        }
+      ]
+    },
+    {
       "title": "导航",
       "config": "enhancement.json",
       "preferences": [

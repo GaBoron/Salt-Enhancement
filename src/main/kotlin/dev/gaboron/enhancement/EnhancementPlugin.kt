@@ -10,6 +10,7 @@ import com.xuncorp.spw.workshop.api.config.ConfigHelper
 import com.xuncorp.spw.workshop.api.config.ConfigManager
 import dev.gaboron.enhancement.audio.AudioFormats
 import dev.gaboron.enhancement.audio.AudioImport
+import dev.gaboron.enhancement.shortcuts.ExtraShortcuts
 import dev.gaboron.enhancement.sidebar.SidebarEnhancements
 import dev.gaboron.enhancement.smtc.SmtcFix
 import java.util.function.Consumer
@@ -19,6 +20,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     private var audio: AudioImport? = null
     private var sidebar: SidebarEnhancements? = null
     private val smtc = SmtcFix(context)
+    private val shortcuts = ExtraShortcuts(::warn)
     private val listener = Consumer<ConfigHelper> { if (it.reload()) applySettings(it) }
 
     @Synchronized
@@ -28,7 +30,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         settings = manager
         try {
             manager.addConfigChangeListener(CONFIG_FILE, listener)
-            applySettings(manager.getConfig(CONFIG_FILE))
+            applySettings(manager.getConfig(CONFIG_FILE), starting = true)
         } catch (failure: Throwable) {
             runCatching(::stop).onFailure(failure::addSuppressed)
             throw failure
@@ -36,8 +38,9 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     }
 
     @Synchronized
-    private fun applySettings(config: ConfigHelper) {
+    private fun applySettings(config: ConfigHelper, starting: Boolean = false) {
         if (settings == null) return
+        shortcuts.configure(config.get("extra_shortcuts", false), starting)
         smtc.configure(config.get("smtc_identity", false))
         val formats = AudioFormats(config.get("extra_audio", false), config.get("audio_containers", false))
         val compact = config.get("compact_sidebar", false)
@@ -113,6 +116,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         try {
             manager?.removeConfigChangeListener(listener)
         } finally {
+            shortcuts.close()
             smtc.stop(updating)
             removeAudio()
             removeSidebar()
