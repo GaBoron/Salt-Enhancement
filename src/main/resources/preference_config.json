@@ -99,6 +99,13 @@
       "preferences": [
         {
           "type": "switch",
+          "key": "center_cover_without_lyrics",
+          "title": "无歌词时自动居中封面",
+          "summary": "SPW 确认当前歌曲无歌词后，自动隐藏歌词栏。有歌词时恢复显示，手动隐藏的歌词栏保持隐藏。",
+          "default_value": false
+        },
+        {
+          "type": "switch",
           "key": "lyrics_copy_formats",
           "title": "提供更多歌词复制格式",
           "summary": "在播放控件的「… → 更多歌词操作」中增加纯文本、LRC、增强 LRC 和 TTML，保留原有的 SPL 选项。需要 Hook 权限。",

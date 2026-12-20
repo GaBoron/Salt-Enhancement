@@ -10,6 +10,7 @@ import com.xuncorp.spw.workshop.api.config.ConfigHelper
 import com.xuncorp.spw.workshop.api.config.ConfigManager
 import dev.gaboron.enhancement.audio.AudioFormats
 import dev.gaboron.enhancement.audio.AudioImport
+import dev.gaboron.enhancement.player.AutoCenterCover
 import dev.gaboron.enhancement.player.LyricsCopyMenu
 import dev.gaboron.enhancement.player.PlaybackPositionMemory
 import dev.gaboron.enhancement.player.PlayerBarGap
@@ -31,6 +32,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     private var keepAwake: PlayerKeepAwake? = null
     private var sidebar: SidebarEnhancements? = null
     private val smtc = SmtcFix(context)
+    private val autoCenterCover = AutoCenterCover(::warn)
     private val shortcuts = ExtraShortcuts(::warn)
     private val listener = Consumer<ConfigHelper> { if (it.reload()) applySettings(it) }
 
@@ -54,6 +56,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         shortcuts.configure(config.get("extra_shortcuts", false), starting)
         configurePositionMemory(manager, config.get("remember_playback_position", false), starting)
         smtc.configure(config.get("smtc_identity", false))
+        autoCenterCover.configure(config.get("center_cover_without_lyrics", false))
         val formats = AudioFormats(config.get("extra_audio", false), config.get("audio_containers", false))
         val compact = config.get("compact_sidebar", false)
         val lineIcons = config.get("sidebar_line_icons", false)
@@ -239,6 +242,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         } finally {
             positionMemory?.close()
             positionMemory = null
+            autoCenterCover.close()
             removeLyricsCopy()
             removeKeepAwake()
             shortcuts.close()
