@@ -2,6 +2,8 @@
 
 package dev.gaboron.enhancement.player
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -9,17 +11,21 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.layout.LayoutInfo
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsConfiguration
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import com.xuncorp.spw.workshop.api.WorkshopApi
 import com.xuncorp.spw.workshop.api.hook.HookRegistrar
 import kotlinx.coroutines.CoroutineScope
@@ -56,8 +62,17 @@ internal class PlayerBarText(initial: PlayerBarTextMode) : AutoCloseable {
         val current = mode
         if (current == PlayerBarTextMode.Native) return
         val scope = rememberCoroutineScope()
-        val alpha = if (current == PlayerBarTextMode.Expand) controlsAlpha else null
-        val labels = remember(alpha) { TrackLabels(nodes, scope, alpha) }
+        val expansion = if (current == PlayerBarTextMode.Expand) {
+            remember(controlsAlpha) { TextExpansion(controlsAlpha) }
+        } else null
+        if (expansion != null) {
+            val hidden = expansion.hidden
+            LaunchedEffect(expansion, hidden) {
+                if (hidden) expansion.progress.animateTo(1f, tween(320))
+                else expansion.progress.snapTo(0f)
+            }
+        }
+        val labels = remember(expansion) { TrackLabels(nodes, scope, expansion) }
         // The native menu and the optional right-gap replacement both end in the bar's Row.
         // Wait for the cover and its children to be attached before reading their modifiers.
         currentComposer.apply<TrackLabels, Any>(labels) { it.row = this as? LayoutInfo }
@@ -78,7 +93,7 @@ internal class PlayerBarText(initial: PlayerBarTextMode) : AutoCloseable {
 private class TrackLabels(
     private val nodes: PlayerBarNodes,
     scope: CoroutineScope,
-    controlsAlpha: (() -> Float)?
+    private val expansion: TextExpansion?
 ) {
     private val watch = WatchReplacement {
         scope.launch {
@@ -91,15 +106,13 @@ private class TrackLabels(
     private val column = Decoration(nodes)
     private val title = Decoration(nodes)
     private val artist = Decoration(nodes)
-    private var available by mutableIntStateOf(0)
-    private val display = if (controlsAlpha == null) {
+    private fun display(line: Decoration) = if (expansion == null) {
         watch.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1200, repeatDelayMillis = 1200)
     } else {
-        // SPW supplies the same animated alpha to the center buttons and the menu.
-        // It includes the auto-hide setting, pointer delay and open popup state.
-        val hidden by derivedStateOf(structuralEqualityPolicy()) { controlsAlpha() == 0f }
-        watch.expandText { if (hidden) available else 0 }
+        watch.expandText(expansion, line)
     }
+    private val titleDisplay = display(title)
+    private val artistDisplay = display(artist)
 
     fun attach(): Unit = with(nodes) {
         val bar = row?.takeIf { it.isAttached } ?: return
@@ -108,9 +121,12 @@ private class TrackLabels(
         if (info.modifier != Modifier.fillMaxWidth() && !column.owns(info)) return
         column.applyTo(info, Modifier.onGloballyPositioned { coordinates ->
             // Measure relative to this bar, including its actual artwork and capsule insets.
-            val start = bar.coordinates.localPositionOf(coordinates, Offset.Zero).x.roundToInt()
-            val inset = with(bar.density) { 20.dp.roundToPx() }
-            available = bar.width - start - inset
+            if (expansion != null) {
+                val start = bar.coordinates.localPositionOf(coordinates, Offset.Zero).x.roundToInt()
+                val inset = with(bar.density) { 20.dp.roundToPx() }
+                expansion.compactWidth = coordinates.size.width
+                expansion.available = bar.width - start - inset
+            }
             update(cover, info)
         })
         update(cover, info)
@@ -120,12 +136,12 @@ private class TrackLabels(
         // The collapsed cover reserves space for artwork before the text column.
         // The expanded player has a seek bar instead of an artist.
         val labels = if (cover.childrenInfo.size == 2) info.findLabels() else null
-        title.applyTo(labels?.first(), display)
+        title.applyTo(labels?.first(), titleDisplay)
 
         // Each AnimatedContent slot wraps either the artist or the row of mouse hints.
         val slot = labels?.last()?.childrenInfo?.lastOrNull()
         val secondary = slot?.childrenInfo?.singleOrNull()
-        artist.applyTo(secondary, if (secondary?.hasText == true) display else watch)
+        artist.applyTo(secondary, if (secondary?.hasText == true) artistDisplay else watch)
     }
 
     fun close() {
@@ -136,18 +152,38 @@ private class TrackLabels(
     }
 }
 
-// Keep the native layout and hit targets. Only the drawing can extend into the
-// controls' space. Scale a line down only when even the whole bar cannot fit it.
-private fun Modifier.expandText(availableWidth: () -> Int) = layout { measurable, constraints ->
-    val expand = availableWidth() > constraints.maxWidth
-    val line = measurable.measure(if (expand) constraints.copy(maxWidth = Constraints.Infinity) else constraints)
-    layout(constraints.constrainWidth(line.width), line.height) { line.place(0, 0) }
-}.drawWithContent {
-    val width = availableWidth()
-    if (width > 0 && width < size.width) {
-        scale(width / size.width, Offset(0f, center.y)) { this@drawWithContent.drawContent() }
-    } else {
-        drawContent()
+// SPW's animated alpha includes its auto-hide setting, pointer delay and open menus.
+// Both lines share a clock, but each reveals only as far as its own text extends.
+private class TextExpansion(controlsAlpha: () -> Float) {
+    val hidden by derivedStateOf(structuralEqualityPolicy()) { controlsAlpha() == 0f }
+    val progress = Animatable(0f)
+    var compactWidth by mutableIntStateOf(0)
+    var available by mutableIntStateOf(0)
+}
+
+// Keep the native hit targets and measure once. Read progress only while drawing.
+private fun Modifier.expandText(expansion: TextExpansion, label: Decoration): Modifier {
+    var compactEnd: Float? = null
+    return onGloballyPositioned {
+        // SPW may break before the last word, leaving a gap inside the original width.
+        if (!expansion.hidden) compactEnd = label.lineEnd()
+    }.layout { measurable, constraints ->
+        val expand = expansion.hidden && expansion.available > constraints.maxWidth
+        val line = measurable.measure(if (expand) constraints.copy(maxWidth = Constraints.Infinity) else constraints)
+        layout(constraints.constrainWidth(line.width), line.height) { line.place(0, 0) }
+    }.drawWithContent {
+        val compact = expansion.compactWidth.toFloat()
+        val end = minOf(size.width, expansion.available.toFloat())
+        if (end <= compact || !expansion.hidden) {
+            drawContent()
+            return@drawWithContent
+        }
+        val start = minOf(compactEnd ?: compact, compact)
+        val progress = expansion.progress.value
+        clipRect(right = lerp(start, end, progress)) {
+            val zoom = lerp(1f, end / size.width, progress)
+            scale(zoom, Offset(0f, center.y)) { this@drawWithContent.drawContent() }
+        }
     }
 }
 
@@ -163,8 +199,8 @@ private class PlayerBarNodes {
     var LayoutInfo.modifier: Modifier
         get() = read.invoke(this) as Modifier
         set(value) { write.invoke(this, value) }
-    val LayoutInfo.hasText get() =
-        (semantics.invoke(this) as? SemanticsConfiguration)?.getOrNull(SemanticsProperties.Text) != null
+    val LayoutInfo.config get() = semantics.invoke(this) as? SemanticsConfiguration
+    val LayoutInfo.hasText get() = config?.getOrNull(SemanticsProperties.Text) != null
 
     // Walk through AnimatedContent wrappers only while there is a single layout.
     fun LayoutInfo.findLabels(): List<LayoutInfo>? {
@@ -192,6 +228,12 @@ private class Decoration(private val nodes: PlayerBarNodes) {
     private var applied: Modifier = Modifier
 
     fun owns(node: LayoutInfo) = target === node && with(nodes) { node.modifier === applied }
+
+    fun lineEnd(): Float? = with(nodes) {
+        val read = target?.config?.getOrNull(SemanticsActions.GetTextLayoutResult)?.action ?: return null
+        val results = mutableListOf<TextLayoutResult>()
+        if (read(results)) results.firstOrNull()?.getLineRight(0) else null
+    }
 
     fun applyTo(node: LayoutInfo?, extra: Modifier): Unit = with(nodes) {
         if (node != null && owns(node)) return

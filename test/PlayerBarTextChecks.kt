@@ -129,13 +129,29 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
         alpha = 0.01f
         check(frame() == normal)
         alpha = 0f
-        val full = frame(expanded = true)
         fun rightEdge(line: List<Int>) = line.maxOf { it % width } / scale
+        val reveal = List(15) { frame(32, expanded = true) }
+        val full = reveal.last()
+        check(reveal.first() == normal) { "Text jumped on the first frame" }
+        for (line in listOf(Labels::title, Labels::artist)) {
+            val edges = reveal.map { rightEdge(line(it)) }
+            check(edges.first() < 280 && edges.distinct().size >= 5) { "Missing reveal: $edges" }
+            check(edges.zipWithNext().all { (a, b) -> b >= a }) { "Reveal went backwards: $edges" }
+        }
         check(rightEdge(full.title) > 380 && rightEdge(full.artist) > 310)
         check(frame(2500, expanded = true) == full)
         alpha = 0.01f
         check(frame() == normal)
         alpha = 0f
+        advance()
+        advance()
+        val partial = frame(120, expanded = true)
+        check(rightEdge(partial.title) in 280f..rightEdge(full.title) && partial != full)
+        alpha = 0.01f
+        check(frame() == normal) { "Interrupted reveal covered the controls" }
+        alpha = 0f
+        check(rightEdge(frame(expanded = true).title) < 280)
+        repeat(15) { advance(32) }
         check(frame(expanded = true) == full)
 
         currentSheet = expandedSheet
@@ -146,6 +162,18 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
         currentSheet = sheet
         repeat(12) { advance(100) }
         check(frame(expanded = true) == full) { "Expansion lost after returning from player" }
+
+        alpha = 1f
+        loadTrack(long.repeat(4), "short")
+        repeat(3) { advance() }
+        val beforeFit = frame()
+        alpha = 0f
+        val fit = List(15) { frame(32, expanded = true) }
+        check(fit.all { it.artist == beforeFit.artist }) { "Short artist moved during expansion" }
+        fun titleHeight(labels: Labels) = labels.title.last() / width - labels.title.first() / width
+        val heights = fit.map(::titleHeight)
+        check(heights.distinct().size >= 3 && heights.first() > heights.last()) { "Abrupt scaling: $heights" }
+        check(rightEdge(fit.last().title) > 770)
 
         loadTrack(long.repeat(4), long.repeat(4))
         repeat(3) { advance() }
@@ -161,13 +189,13 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
         val next = frame(2000)
         check(next.title != again.title && next.artist != again.artist) { "Marquee did not resume" }
         text.mode = PlayerBarTextMode.select(marquee = false, expand = true)
-        repeat(3) { advance() }
+        repeat(15) { advance(32) }
         check(frame(expanded = true) == narrow)
         text.close()
         repeat(3) { frame() }
         val disabled = frame()
         check(frame(2000) == disabled && frame(2000) == disabled)
-        println("Native player labels, marquee, hidden controls, resize and disable passed at density $scale")
+        println("Native player labels, marquee, animated reveal, interruption, resize and disable passed at density $scale")
     } finally {
         scene.close()
     }
