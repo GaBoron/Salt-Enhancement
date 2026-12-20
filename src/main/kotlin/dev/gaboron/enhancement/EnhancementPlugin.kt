@@ -10,11 +10,13 @@ import com.xuncorp.spw.workshop.api.config.ConfigHelper
 import com.xuncorp.spw.workshop.api.config.ConfigManager
 import dev.gaboron.enhancement.sidebar.CompactSidebar
 import dev.gaboron.enhancement.sidebar.SidebarBindings
+import dev.gaboron.enhancement.smtc.SmtcFix
 import java.util.function.Consumer
 
 class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     private var settings: ConfigManager? = null
     private var sidebar: CompactSidebar? = null
+    private val smtc = SmtcFix(context)
     private val listener = Consumer<ConfigHelper> { if (it.reload()) applySettings(it) }
 
     @Synchronized
@@ -34,7 +36,11 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     @Synchronized
     private fun applySettings(config: ConfigHelper) {
         if (settings == null) return
-        val enabled = config.get("compact_sidebar", false)
+        smtc.configure(config.get("smtc_identity", false))
+        configureSidebar(config.get("compact_sidebar", false))
+    }
+
+    private fun configureSidebar(enabled: Boolean) {
         if (enabled == (sidebar != null)) return
         if (!enabled) {
             removeSidebar()
@@ -74,12 +80,19 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         try {
             manager.removeConfigChangeListener(listener)
         } finally {
+            smtc.stop()
             removeSidebar()
         }
     }
 
     override fun update() = stop()
-    override fun delete() = stop()
+    override fun delete() {
+        try {
+            stop()
+        } finally {
+            smtc.revoke()
+        }
+    }
 
     private companion object {
         const val CONFIG_FILE = "enhancement.json"

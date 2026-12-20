@@ -12,6 +12,19 @@
           "default_value": false
         }
       ]
+    },
+    {
+      "title": "Windows 媒体控制",
+      "config": "enhancement.json",
+      "preferences": [
+        {
+          "type": "switch",
+          "key": "smtc_identity",
+          "title": "修复 SMTC 应用名称和图标",
+          "summary": "仅适用于 Steam 版显示“未知应用”或缺少图标时。会调整或创建开始菜单快捷方式，关闭后还原。请先停用 SPW SMTC Fix。",
+          "default_value": false
+        }
+      ]
     }
   ]
 }

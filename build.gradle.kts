@@ -18,6 +18,8 @@ dependencies {
     compileOnly("com.github.Moriafly.spw-workshop-api:spw-workshop-api:0.1.0-dev25") { isTransitive = false }
     compileOnly("org.pf4j:pf4j:3.12.0")
     compileOnly("org.jetbrains.compose.foundation:foundation-desktop:1.13.0-rc01")
+    compileOnly("io.github.moriafly:salt-ui-desktop:3.1.0-alpha02") { isTransitive = false }
+    compileOnly("net.java.dev.jna:jna-platform:5.18.1")
 }
 
 spmod {
@@ -39,12 +41,12 @@ tasks.named<Zip>("plugin") {
 configurations.testCompileOnly { extendsFrom(configurations.compileOnly.get()) }
 
 val spwApp = providers.gradleProperty("spwApp")
-val checkSidebar = tasks.register<JavaExec>("checkSidebar") {
+fun hostCheck(name: String, entry: String, purpose: String) = tasks.register<JavaExec>(name) {
     group = "verification"
-    description = "Check sidebar bindings and rendering with an installed SPW app directory"
+    description = purpose
     dependsOn(tasks.testClasses)
     onlyIf("Supply -PspwApp=<SPW app directory>") { spwApp.isPresent }
-    mainClass.set("dev.gaboron.enhancement.sidebar.SidebarChecksKt")
+    mainClass.set("dev.gaboron.enhancement.$entry")
     jvmArgs("--enable-native-access=ALL-UNNAMED")
     classpath = sourceSets.test.get().output + sourceSets.main.get().output
     if (spwApp.isPresent) {
@@ -55,8 +57,12 @@ val checkSidebar = tasks.register<JavaExec>("checkSidebar") {
     }
 }
 
+val checkSidebar = hostCheck("checkSidebar", "sidebar.SidebarChecksKt", "Check sidebar bindings and rendering")
+val checkSmtc = hostCheck("checkSmtc", "smtc.RestartChecksKt", "Check SaltUI confirmation and restart bindings")
+hostCheck("identityCheck", "smtc.IdentityChecksKt", "Exercise temporary Windows shortcuts and a unique HKCU test ID")
+
 tasks.test {
     // The integration checks use SPW's own runtime in a separate JVM.
-    dependsOn(checkSidebar)
+    dependsOn(checkSidebar, checkSmtc)
     enabled = false
 }
