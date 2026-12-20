@@ -22,8 +22,8 @@ internal class Site(val method: Method, val caller: String) {
 internal class SidebarBindings private constructor(
     val surface: Site,
     val content: Site,
-    val sidebar: Site,
     val provider: Site,
+    val captionHover: Method,
     val navigation: ProvidableCompositionLocal<Any>,
     val pushWidth: ProvidableCompositionLocal<Dp?>,
     val expandedWidth: Dp,
@@ -58,7 +58,7 @@ internal class SidebarBindings private constructor(
             val surface = marked("surface.MainSurface")
             val content = marked("NavigationContent")
             val sidebar = marked("sidebar.Sidebar")
-            val overlay = marked("NavigationSidebarOverlay")
+            val caption = marked("titlebar.SidebarCaptionButton")
             val style = marked("sidebar.sidebarItemStyle")
             val window = methods.single { method ->
                 method.owner() != surface.owner() && method.calls().any {
@@ -68,15 +68,18 @@ internal class SidebarBindings private constructor(
             }
             val surfaceMethod = surface.target()
             val contentMethod = content.target()
-            val sidebarMethod = sidebar.target()
             check(surfaceMethod.parameterCount == 5 && surfaceMethod.parameterTypes[3] == Composer::class.java)
             check(contentMethod.parameterCount == 7 && contentMethod.parameterTypes[1] == Modifier::class.java &&
                 contentMethod.parameterTypes.slice(2..4) == listOf(Float::class.java, Float::class.java, Composer::class.java))
-            check(sidebarMethod.parameterCount == 6 && sidebarMethod.parameterTypes[0] == Modifier::class.java &&
-                sidebarMethod.parameterTypes[1] == Float::class.java && sidebarMethod.parameterTypes[3] == Composer::class.java)
+            val captionHover = caption.calls().single {
+                it.type().equalsString("(Landroidx/compose/ui/Modifier;Lkotlin/jvm/functions/Function1;)Landroidx/compose/ui/Modifier;")
+            }.target()
+            // Workshop only replaces Compose calls whose default masks are zero. The desktop
+            // overlay passes 4 to Sidebar for its default ViewModel. Bind inside Sidebar instead.
             val provider = sidebar.calls().single {
                 it.owner().asInternalName() == "androidx/compose/runtime/CompositionLocalKt" &&
-                    it.name().equalsString("CompositionLocalProvider") && it.type().stringValue().startsWith("([Landroidx/compose/runtime/ProvidedValue;")
+                    it.name().equalsString("CompositionLocalProvider") &&
+                    it.type().equalsString("([Landroidx/compose/runtime/ProvidedValue;Lkotlin/jvm/functions/Function2;Landroidx/compose/runtime/Composer;I)V")
             }.target()
 
             // MainSurface reads the navigation state and optional gesture width, then animates SidebarWidth.
@@ -93,8 +96,8 @@ internal class SidebarBindings private constructor(
             return SidebarBindings(
                 Site(surfaceMethod, window.owner().replace('/', '.')),
                 Site(contentMethod, surfaceMethod.declaringClass.name),
-                Site(sidebarMethod, overlay.owner().replace('/', '.')),
-                Site(provider, sidebarMethod.declaringClass.name),
+                Site(provider, sidebar.owner().replace('/', '.')),
+                captionHover,
                 locals[0].target().invoke(null) as ProvidableCompositionLocal<Any>,
                 locals[1].target().invoke(null) as ProvidableCompositionLocal<Dp?>,
                 width.dp, CompactStyle(style.target()), expanded

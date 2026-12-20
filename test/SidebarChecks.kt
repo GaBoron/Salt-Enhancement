@@ -2,6 +2,8 @@
 
 package dev.gaboron.enhancement.sidebar
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -18,8 +20,15 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.xuncorp.spw.workshop.api.WorkshopApi
+import org.jetbrains.skia.Bitmap
+import java.lang.classfile.ClassFile
+import java.lang.classfile.Instruction
+import java.lang.classfile.instruction.ConstantInstruction
+import java.lang.classfile.instruction.InvokeInstruction
+import java.lang.invoke.MethodType
 import java.net.JarURLConnection
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 fun main() {
     val host = SidebarBindings.resolve(WorkshopApi::class.java)
@@ -41,10 +50,34 @@ private fun checkWorkshopSites(host: SidebarBindings) {
     }
     val instance = resolver.fields.single { it.type == resolver }.get(null)
     val lookup = resolver.declaredMethods.single { it.parameterTypes.toList() == lookupTypes }
-    for (site in listOf(host.surface, host.content, host.sidebar, host.provider)) {
+    for (site in listOf(host.surface, host.content, host.provider)) {
         lookup.invoke(instance, site.method.declaringClass.name, site.method.name, site.caller, site.parameters)
+        checkReplacement(site)
     }
+    val methodLookup = resolver.methods.single { it.parameterTypes.toList() == lookupTypes.drop(1) }
+    val hover = host.captionHover
+    methodLookup.invoke(instance, hover.declaringClass.name, hover.name, hover.parameterTypes.map { it.name })
     println("Workshop resolved all sidebar call sites")
+}
+
+// Resolution alone can succeed even when Workshop takes the native fallback for a nonzero default mask.
+private fun checkReplacement(site: Site) {
+    val method = site.method
+    val trailing = method.parameterCount - site.parameters.size - 1
+    if (trailing == 1) return
+    check(trailing == 2 && site.parameters.size < 10)
+    val path = "/" + site.caller.replace('.', '/') + ".class"
+    val caller = ClassFile.of().parse(method.declaringClass.getResourceAsStream(path)!!.use { it.readBytes() })
+    val descriptor = MethodType.methodType(method.returnType, method.parameterTypes.toList()).descriptorString()
+    val (mask, _) = caller.methods().flatMap { body ->
+        body.code().orElse(null)?.filterIsInstance<Instruction>()?.zipWithNext().orEmpty()
+    }.single { (_, call) ->
+        call is InvokeInstruction && call.owner().asInternalName().replace('/', '.') == method.declaringClass.name &&
+            call.name().equalsString(method.name) && call.type().equalsString(descriptor)
+    }
+    check((mask as? ConstantInstruction)?.constantValue()?.toString() == "0") {
+        "Workshop skips the replacement for $method because its default mask is not zero"
+    }
 }
 
 private val lookupTypes = listOf(String::class.java, String::class.java, String::class.java, List::class.java)
@@ -67,7 +100,8 @@ private fun renderRows(host: SidebarBindings, density: Float) {
     fun state(expanded: Boolean) = navigation.constructors.single { it.parameterCount == 2 }
         .newInstance(expanded, { _: Boolean -> })
     var current by mutableStateOf(state(false))
-    var enabled by mutableStateOf(true)
+    var captionClicks = 0
+    var captionCenter = Offset.Unspecified
     var clicks = 0
     var playlistClicks = 0
     var playlistCenter = Offset.Unspecified
@@ -77,14 +111,15 @@ private fun renderRows(host: SidebarBindings, density: Float) {
     val playlistLabel = "Long playlist name with a second line of text"
     val scene = ImageComposeScene(640, 240, Density(density)) {
         CompositionLocalProvider(host.navigation provides current) {
-            sidebar.Pane(enabled) {
-                val width = host.pushWidth.current ?: 0.dp
-                visible = width.value
-                val style = host.style.factory.invoke(null, currentComposer)
-                val content: @Composable () -> Unit = {
-                    Box(Modifier.fillMaxSize().clipToBounds()) {
-                        Box(Modifier.width(host.expandedWidth).offset(x = width - host.expandedWidth)) {
-                            Column(Modifier.fillMaxSize().visiblePane(width)) {
+            Box(Modifier.fillMaxSize().clipToBounds()) {
+                sidebar.Pane {
+                    val width = host.pushWidth.current ?: 0.dp
+                    visible = width.value
+                    val style = host.style.factory.invoke(null, currentComposer)
+                    Box(Modifier.width(host.expandedWidth).fillMaxHeight().offset(x = width - host.expandedWidth)) {
+                        // The unmodified host subtree requests the full overlay width, including the title inset.
+                        val content: @Composable () -> Unit = {
+                            Column(Modifier.fillMaxSize().padding(top = 40.dp)) {
                                 val icon: @Composable BoxScope.() -> Unit = {
                                     Box(Modifier.size(20.dp).background(Color.Red).onGloballyPositioned {
                                         iconCenter = (it.positionInWindow() + Offset(it.size.width / 2f, it.size.height / 2f)) / density
@@ -103,15 +138,36 @@ private fun renderRows(host: SidebarBindings, density: Float) {
                                     null, metrics, cover, currentComposer, 0, 4)
                             }
                         }
+                        sidebar.SidebarPane(listOf(arrayOf(styleLocal provides style), content))
                     }
                 }
-                sidebar.ProvideStyle(listOf(arrayOf(styleLocal provides style), content))
+                val buttonX by animateDpAsState(if (host.isExpanded(current)) 176.dp else 48.dp, tween(220))
+                Box(Modifier.absoluteOffset(x = buttonX)) {
+                    val hover = host.captionHover.invoke(null, Modifier, { _: Boolean -> }) as Modifier
+                    Box(sidebar.captionModifier(hover).size(40.dp).clickable { captionClicks++ }.onGloballyPositioned {
+                        captionCenter = (it.positionInWindow() + Offset(it.size.width / 2f, it.size.height / 2f)) / density
+                    })
+                }
             }
         }
     }
     var time = 0L
     fun frame() {
         scene.render(time).close()
+        time += 32_000_000L
+    }
+    fun checkVisibleIcons() {
+        scene.render(time).use { image ->
+            Bitmap.makeFromImage(image).use { pixels ->
+                val x = (28 * density).roundToInt()
+                check(pixels.getColor(x, (iconCenter.y * density).roundToInt()) == 0xffff0000.toInt()) {
+                    "The route icon is outside the visible clip"
+                }
+                check(pixels.getColor(x, (playlistCenter.y * density).roundToInt()) == 0xff0000ff.toInt()) {
+                    "The playlist cover is outside the visible clip"
+                }
+            }
+        }
         time += 32_000_000L
     }
     fun labelWidth(text: String) = scene.semanticsOwners.single().getAllSemanticsNodes(mergingEnabled = false)
@@ -125,6 +181,12 @@ private fun renderRows(host: SidebarBindings, density: Float) {
         repeat(3) { frame() }
         check(visible == 56f && abs(iconCenter.x - 28f) < 1 && labelWidth(label) == 0)
         check(abs(playlistCenter.x - 28f) < 1 && labelWidth(playlistLabel) == 0)
+        checkVisibleIcons()
+        check(abs(captionCenter.x - 84f) < 1)
+        click(Offset(54f, 20f))
+        check(captionClicks == 0)
+        click(Offset(98f, 20f))
+        check(captionClicks == 1)
         val compactY = iconCenter.y
         click(iconCenter)
         click(playlistCenter)
@@ -138,6 +200,7 @@ private fun renderRows(host: SidebarBindings, density: Float) {
         }
         check(widths.zipWithNext().all { (a, b) -> a <= b } && widths.any { it > 56f && it < 220f })
         check(visible == 220f && labelWidth(label) > 0 && labelWidth(playlistLabel) > 0)
+        check(abs(captionCenter.x - 196f) < 1)
         click(Offset(72f, compactY))
         check(clicks == 2 && playlistClicks == 1)
         current = state(false)
@@ -148,10 +211,12 @@ private fun renderRows(host: SidebarBindings, density: Float) {
         }
         check(closing.zipWithNext().all { (a, b) -> a >= b })
         check(visible == 56f && abs(iconCenter.x - 28f) < 1 && labelWidth(label) == 0 && labelWidth(playlistLabel) == 0)
-        enabled = false
-        repeat(2) { frame() }
-        check(visible == 0f)
-        println("Native row passed at density $density")
+        checkVisibleIcons()
+        check(abs(captionCenter.x - 84f) < 1)
+        sidebar.close()
+        repeat(12) { frame() }
+        check(visible == 0f && abs(captionCenter.x - 68f) < 1)
+        println("Clipped overlay, native rows and caption button passed at density $density")
     } finally {
         scene.close()
     }
