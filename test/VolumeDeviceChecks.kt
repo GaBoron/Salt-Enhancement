@@ -35,6 +35,7 @@ import java.lang.classfile.instruction.InvokeInstruction
 import java.lang.constant.ClassDesc
 import java.lang.reflect.Method
 import java.lang.reflect.ParameterizedType
+import kotlin.math.abs
 
 // Use the host's real popup and device controls, keeping configuration writes
 // and audio commands inside this JVM instead of starting the playback service.
@@ -115,9 +116,10 @@ internal fun checkVolumeDevices() {
     val speakers = device.newInstance("speakers", "Speakers", "High Definition Audio", true, false, false, 2)
     fun publish(vararg outputs: Any) = update.invoke(monitor.getField("INSTANCE").get(null), outputs.toList())
     val state = PopupState(true)
+    var wallpaper by mutableStateOf(Color(0xff60721e))
     val scene = ImageComposeScene(460, 270) {
         SaltTheme(configs = SaltConfigs.default(isDarkTheme = true), glassEffect = GlassEffect.Transparent) {
-            Box(Modifier.fillMaxSize().background(Color(0xff60721e))) {
+            Box(Modifier.fillMaxSize().background(wallpaper)) {
                 PopupMenuBackdrop(Modifier.fillMaxSize()) {
                     // A sharp edge in the main window, behind the part of the
                     // device list that extends beyond the volume popup.
@@ -171,7 +173,13 @@ internal fun checkVolumeDevices() {
         frame().use { before ->
             clickLabel(follow)
             val usb = labels().single { it.first == "USB Headphones" }.second
-            frame().use { after -> checkMenuBackdrop(before, after, initial.last().second, usb) }
+            frame().use { after ->
+                checkMenuBackdrop(before, after, initial.last().second, usb)
+                checkGlassColor(after, usb)
+            }
+            wallpaper = Color(0xff335395)
+            render()
+            frame().use { checkGlassColor(it, usb) }
         }
         clickLabel("USB Headphones")
         check(VolumeHost.requests == listOf("usb") && VolumeHost.audioOutputDeviceId == "usb")
@@ -197,6 +205,19 @@ internal fun checkVolumeDevices() {
         VolumeHost.picker.close()
         publish()
         scene.close()
+    }
+}
+
+private fun checkGlassColor(frame: Bitmap, usb: Rect) {
+    // Both the overlap and the overhang should follow the same wallpaper as the window.
+    val background = frame.getColor(20, 140)
+    for (x in listOf(usb.left.toInt() - 15, 350)) {
+        val pixel = frame.getColor(x, 140)
+        for (shift in listOf(0, 8, 16)) {
+            check(abs((pixel shr shift and 255) - (background shr shift and 255)) < 18) {
+                "Device menu changed the glass color at x=$x"
+            }
+        }
     }
 }
 
