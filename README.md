@@ -2,7 +2,7 @@
 
 Salt Enhancement 是 Salt Player for Windows（SPW）的增强插件。
 
-[安装与权限](#安装与权限) · [功能索引](#功能索引) · [贡献指南](CONTRIBUTING.md) · [第三方声明](THIRD_PARTY_NOTICES.md)
+[安装与权限](#安装与权限) · [功能索引](#功能索引) · [贡献指南](CONTRIBUTING.md) · [MIT 许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
 
 ## 安装与权限
 

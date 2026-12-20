@@ -2,6 +2,8 @@
 
 [项目首页](README.md) · [贡献指南](CONTRIBUTING.md)
 
+Salt Enhancement 的原创代码和文档采用 [MIT 许可证](LICENSE)。下列组件保留各自的版权和许可声明。
+
 ## SPW SMTC Fix
 
 Salt Enhancement 的 [SMTC 应用名称和图标修复](src/main/kotlin/dev/gaboron/enhancement/smtc) 改编自 GaBoron 的 [SPW SMTC Fix v0.1.1](https://github.com/GaBoron/SPW-SMTC-Fix/tree/v0.1.1)。该组件采用 MIT 许可证。

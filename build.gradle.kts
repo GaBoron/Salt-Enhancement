@@ -45,16 +45,19 @@ spmod {
 val cliExecutable = layout.buildDirectory.file("libs/spw.exe")
 val buildCli = tasks.register<Exec>("buildCli") {
     val sources = fileTree("src/cli") { include("*.cs") }
+    val license = file("LICENSE")
     inputs.files(sources)
+    inputs.file(license)
     outputs.file(cliExecutable)
     val compiler = file("${System.getenv("SystemRoot")}/Microsoft.NET/Framework64/v4.0.30319/csc.exe")
     commandLine(compiler, "/nologo", "/optimize+", "/codepage:65001",
-        "/out:${cliExecutable.get().asFile}")
+        "/resource:$license,LICENSE", "/out:${cliExecutable.get().asFile}")
     args(sources.files)
 }
 
 tasks.named<Zip>("plugin") {
     archiveFileName.set("${project.name}-${project.version}.spmod")
+    from("LICENSE")
     from(buildCli)
 }
 
