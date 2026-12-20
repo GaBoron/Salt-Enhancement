@@ -14,6 +14,7 @@ import dev.gaboron.enhancement.player.LyricsCopyMenu
 import dev.gaboron.enhancement.player.PlaybackPositionMemory
 import dev.gaboron.enhancement.player.PlayerBarGap
 import dev.gaboron.enhancement.player.PlayerBarText
+import dev.gaboron.enhancement.player.PlayerBarTextMode
 import dev.gaboron.enhancement.power.PlayerKeepAwake
 import dev.gaboron.enhancement.shortcuts.ExtraShortcuts
 import dev.gaboron.enhancement.sidebar.SidebarEnhancements
@@ -57,12 +58,15 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         val compact = config.get("compact_sidebar", false)
         val lineIcons = config.get("sidebar_line_icons", false)
         val rightGap = config.get("player_bar_right_gap", false)
-        val marquee = config.get("player_bar_marquee", false)
+        val textMode = PlayerBarTextMode.select(
+            marquee = config.get("player_bar_marquee", false),
+            expand = config.get("player_bar_expand", false)
+        )
         val copyFormats = config.get("lyrics_copy_formats", false)
         val awake = config.get("player_keep_awake", false)
-        if ((compact || lineIcons || rightGap || marquee || copyFormats || awake || formats.extensions.isNotEmpty()) &&
-            !WorkshopApi.manager.isPermissionGranted(PluginPermission.CLASS_TRANSFORM)
-        ) {
+        val needsHook = compact || lineIcons || rightGap || textMode != PlayerBarTextMode.Native ||
+            copyFormats || awake || formats.extensions.isNotEmpty()
+        if (needsHook && !WorkshopApi.manager.isPermissionGranted(PluginPermission.CLASS_TRANSFORM)) {
             removeLyricsCopy()
             removeKeepAwake()
             removeAudio()
@@ -75,7 +79,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         configureKeepAwake(awake)
         configureAudio(formats)
         configurePlayerBar(rightGap)
-        configurePlayerBarText(marquee)
+        configurePlayerBarText(textMode)
         configureLyricsCopy(copyFormats)
         configureSidebar(compact, lineIcons, starting)
     }
@@ -143,11 +147,12 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         playerBar = null
     }
 
-    private fun configurePlayerBarText(enabled: Boolean) {
-        if (!enabled) return removePlayerBarText()
-        if (playerBarText != null) return
+    private fun configurePlayerBarText(mode: PlayerBarTextMode) {
+        if (mode == PlayerBarTextMode.Native) return removePlayerBarText()
         try {
-            playerBarText = PlayerBarText().also { it.install(WorkshopApi.hookRegistrar) }
+            val current = playerBarText ?: PlayerBarText(mode).also { it.install(WorkshopApi.hookRegistrar) }
+            current.mode = mode
+            playerBarText = current
         } catch (failure: Exception) {
             reportUnavailable("迷你播放条歌曲信息", failure)
         } catch (failure: LinkageError) {

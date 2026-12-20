@@ -83,6 +83,13 @@
           "title": "循环滚动过长的歌名和歌手",
           "summary": "歌名和歌手分别滚动，能完整显示的行保持静止。需要 Hook 权限。",
           "default_value": false
+        },
+        {
+          "type": "switch",
+          "key": "player_bar_expand",
+          "title": "隐藏控制按钮时展开歌曲信息",
+          "summary": "配合 SPW 的「自动隐藏迷你播放条控制」使用。按钮隐藏后展开歌名和歌手，重新显示时收回。开启此项会停用循环滚动。需要 Hook 权限。",
+          "default_value": false
         }
       ]
     },

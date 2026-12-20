@@ -1,7 +1,8 @@
-@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, com.moriafly.salt.ui.UnstableSaltUiApi::class)
 
 package dev.gaboron.enhancement.player
 
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -9,8 +10,13 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getAllSemanticsNodes
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.moriafly.salt.ui.BottomSheetState
+import com.moriafly.salt.ui.BottomSheetValue
 import com.xuncorp.spw.workshop.api.WorkshopApi
 import dev.gaboron.enhancement.ui.DesktopUi
 import dev.gaboron.enhancement.ui.TestNavigation
@@ -28,20 +34,29 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
         }.map { it.target().invoke(null) as ProvidableCompositionLocal<Any> }
     }
     val sheet = navigation.navigator.javaClass.getMethod("getPlayerSheetState").invoke(navigation.navigator)
+    var currentSheet by mutableStateOf(sheet)
+    val expandedSheet = sheet.javaClass.constructors.single().newInstance(
+        BottomSheetState(BottomSheetValue.Expanded, Density(scale), tween(220)) { true }
+    )
     val geometry = with(ui) { marked("rememberMiniPlayerCapsuleGeometry").target().returnType }
         .constructors.single().newInstance(1f, false, 0f, 0.toByte())
-    val text = PlayerBarText()
+    val text = PlayerBarText(PlayerBarTextMode.select(marquee = true, expand = false))
+    var alpha by mutableFloatStateOf(1f)
+    var barWidth by mutableIntStateOf(800)
     val long = "All The Times (Mandarin Version) - A Long Title"
     loadTrack(long, "short")
     val width = (800 * scale).roundToInt()
     val height = (64 * scale).roundToInt()
     val scene = ImageComposeScene(width, height, Density(scale)) {
-        CompositionLocalProvider(owner, locals[0] provides sheet, locals[1] provides geometry) {
-            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+        CompositionLocalProvider(owner, locals[0] provides currentSheet, locals[1] provides geometry) {
+            Row(
+                Modifier.wrapContentWidth(Alignment.Start).width(barWidth.dp).fillMaxHeight(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 cover.invoke(null, {}, Modifier.weight(1f), null, currentComposer, 0, 4)
                 Spacer(Modifier.width(240.dp))
                 Spacer(Modifier.weight(1f))
-                text.Decorate()
+                text.Decorate { alpha }
             }
         }
     }
@@ -53,15 +68,16 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
 
     // Render the real SPW cover. The center controls and menu are blank so any ink
     // outside the cover reveals an unclipped marquee, even mid-cycle.
-    fun frame(ms: Long = 16): Labels {
+    fun frame(ms: Long = 16, expanded: Boolean = false): Labels {
         time += ms
+        val end = if (expanded) barWidth - 20 else (barWidth - 240) / 2
         return scene.render(time * 1_000_000).use { image ->
             Bitmap.makeFromImage(image).use { bmp ->
                 val split = (34 * scale).roundToInt()
                 fun ink(lines: IntRange) = buildList {
                     for (y in lines) for (x in 0 until width) {
                         if (bmp.getColor(x, y) ushr 24 > 30) {
-                            check(x >= 74 * scale && x < 280 * scale) { "Text outside the cover at $x, $y" }
+                            check(x >= 74 * scale && x < end * scale) { "Text outside the expected area at $x, $y" }
                             add(y * width + x)
                         }
                     }
@@ -106,11 +122,52 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
             repeat(6) { advance(150) }
             check(frame().artist == both.artist && frame(2000).artist != both.artist)
         }
-        text.close()
+        text.mode = PlayerBarTextMode.select(marquee = true, expand = true)
         repeat(3) { advance() }
+        val normal = frame()
+        check(normal == frame(2500))
+        alpha = 0.01f
+        check(frame() == normal)
+        alpha = 0f
+        val full = frame(expanded = true)
+        fun rightEdge(line: List<Int>) = line.maxOf { it % width } / scale
+        check(rightEdge(full.title) > 380 && rightEdge(full.artist) > 310)
+        check(frame(2500, expanded = true) == full)
+        alpha = 0.01f
+        check(frame() == normal)
+        alpha = 0f
+        check(frame(expanded = true) == full)
+
+        currentSheet = expandedSheet
+        repeat(12) { advance(100) }
+        val expandedLabels = scene.semanticsOwners.single().getAllSemanticsNodes(mergingEnabled = false)
+            .mapNotNull { it.config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text }
+        check(long in expandedLabels && long + " II" !in expandedLabels)
+        currentSheet = sheet
+        repeat(12) { advance(100) }
+        check(frame(expanded = true) == full) { "Expansion lost after returning from player" }
+
+        loadTrack(long.repeat(4), long.repeat(4))
+        repeat(3) { advance() }
+        val fitted = frame(expanded = true)
+        check(rightEdge(fitted.title) > 770 && rightEdge(fitted.artist) > 770)
+        barWidth = 620
+        repeat(3) { frame(expanded = true) }
+        val narrow = frame(expanded = true)
+        check(rightEdge(narrow.title) > 590 && rightEdge(narrow.artist) > 590)
+        text.mode = PlayerBarTextMode.select(marquee = true, expand = false)
+        repeat(3) { frame() }
+        val again = frame()
+        val next = frame(2000)
+        check(next.title != again.title && next.artist != again.artist) { "Marquee did not resume" }
+        text.mode = PlayerBarTextMode.select(marquee = false, expand = true)
+        repeat(3) { advance() }
+        check(frame(expanded = true) == narrow)
+        text.close()
+        repeat(3) { frame() }
         val disabled = frame()
         check(frame(2000) == disabled && frame(2000) == disabled)
-        println("Native player labels, marquee bounds, track changes and disable passed at density $scale")
+        println("Native player labels, marquee, hidden controls, resize and disable passed at density $scale")
     } finally {
         scene.close()
     }
