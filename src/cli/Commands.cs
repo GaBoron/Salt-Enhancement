@@ -16,6 +16,7 @@ internal static class Commands
         Guide.AppendLine("spw <命令> [参数]    在 Salt Enhancement 的「Windows 集成」中开启「允许命令行控制」");
         Guide.AppendLine("每行同组命令可互换，英文不区分大小写。示例  spw pp   spw v+5   spw j1:30   spw x1.25");
         Add("help -h --help h ? 帮助", "显示帮助");
+        Add("install 安装", "为当前用户安装或更新 spw，必要时追加用户 PATH");
         Add("status s now info 状态 正在播放", "读取 JSON 状态");
         Add("play p resume 播放 继续", "继续播放，带曲库 ID 时点播");
         Add("pause pa 暂停", "暂停");

@@ -89,24 +89,28 @@
 
 在插件配置的「Windows 集成」中开启 **允许命令行控制**，保持 SPW 运行。此开关允许本机同一 Windows 用户的程序控制播放器、读取状态和歌词，无需开启快捷键或 Hook。关闭开关或停用插件后，命令行立即断开。
 
-用压缩软件从 `.spmod` 根目录取出 `spw.exe`，在该文件所在目录打开 PowerShell。也可以直接使用已解压的插件目录中的 `spw.exe`。运行 `.\spw.exe --help` 可离线查看全部命令和别称。英文命令不区分大小写。
+在已解压的插件目录中打开 PowerShell，也可以用压缩软件从 `.spmod` 根目录取出 `spw.exe`。运行一次 `.\spw.exe install`，即可在任意目录输入 `spw`。运行 `spw --help` 可离线查看全部命令和别称。英文命令不区分大小写。
 
-| 操作 | 完整命令 | 简写或别称 |
+安装只对当前 Windows 用户生效。如果用户 PATH 已包含 `%USERPROFILE%\.local\bin`，优先使用该目录。否则安装到 `%LOCALAPPDATA%\Programs\Salt Enhancement\bin` 并将它追加到用户 PATH。首次修改 PATH 后请重新打开终端。更新时从新版插件目录再次运行 `.\spw.exe install`。安装程序遇到其他同名命令会停止。
+
+也可跳过安装，将下面的 `spw` 换成客户端路径，如 `.\spw.exe`。
+
+| 操作 | 命令示例 | 简写或别称 |
 | --- | --- | --- |
-| 查看当前状态 | `.\spw.exe status` | `s`、`now`、`状态` |
-| 播放 / 暂停 / 切换 | `.\spw.exe play`、`pause`、`toggle` | `p`、`pa`、`pp` |
-| 上一首 / 下一首 | `.\spw.exe previous`、`next` | `b`、`n` 或 `上一首`、`下一首` |
-| 跳到 1 分 30 秒 / 快退 5 秒 | `.\spw.exe seek 1:30`、`seek -5` | `j1:30`、`j-5`，也支持 `j50%` |
-| 音量提高 5 个百分点 / 调到 1.25 倍速 | `.\spw.exe volume +5`、`speed 1.25` | `v+5`、`x1.25` |
-| 单曲循环 | `.\spw.exe mode repeat-one` | `m r1`、`单曲循环` |
-| 跳到下一句 / 输出整首 LRC | `.\spw.exe next-lyric`、`lyrics lrc` | `nl`、`歌词 lrc` |
-| 开启桌面歌词 / 打开设置 | `.\spw.exe desktop-lyrics on`、`open settings` | `dl 开`、`o cfg` |
+| 查看当前状态 | `spw status` | `spw s`、`spw now`、`spw 状态` |
+| 播放 / 暂停 / 切换 | `spw play`、`spw pause`、`spw toggle` | `spw p`、`spw pa`、`spw pp` |
+| 上一首 / 下一首 | `spw previous`、`spw next` | `spw b`、`spw n` 或 `spw 上一首`、`spw 下一首` |
+| 跳到 1 分 30 秒 / 快退 5 秒 | `spw seek 1:30`、`spw seek -5` | `spw j1:30`、`spw j-5`，也支持 `spw j50%` |
+| 音量提高 5 个百分点 / 调到 1.25 倍速 | `spw volume +5`、`spw speed 1.25` | `spw v+5`、`spw x1.25` |
+| 单曲循环 | `spw mode repeat-one` | `spw m r1`、`spw 单曲循环` |
+| 跳到下一句 / 输出整首 LRC | `spw next-lyric`、`spw lyrics lrc` | `spw nl`、`spw 歌词 lrc` |
+| 开启桌面歌词 / 打开设置 | `spw desktop-lyrics on`、`spw open settings` | `spw dl 开`、`spw o cfg` |
 
 授予 **允许读取曲库** 后，可按歌名、歌手和专辑组合搜索，最多返回 20 首。用结果中的 `id` 点歌，`play` 立即播放，`play-next` 插到下一首，`enqueue` 加到队尾。以下示例把第一个匹配项加到队尾。
 
 ```powershell
-$songs = .\spw.exe search "歌名 歌手" | ConvertFrom-Json
-if ($songs) { .\spw.exe enqueue $songs[0].id }
+$songs = spw search "歌名 歌手" | ConvertFrom-Json
+if ($songs) { spw enqueue $songs[0].id }
 ```
 
 `status` 和 `search` 输出 UTF-8 JSON。状态中的 `positionMs` 和 `durationMs` 以毫秒计，`volume` 为 0–100 的播放器音量。未授予曲库权限时，状态仍可查询，歌曲 ID、歌名、歌手和专辑为 `null`。退出码为 0 表示成功，1 表示播放器无法执行，2 表示参数错误，3 表示连接或通信失败。超时后请先查询状态，避免重复切歌或入队。

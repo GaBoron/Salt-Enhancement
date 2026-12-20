@@ -176,7 +176,7 @@
           "type": "switch",
           "key": "cli_control",
           "title": "允许命令行控制",
-          "summary": "允许本机同一 Windows 用户的程序控制播放、读取状态和歌词、切换页面。曲库搜索和点歌需「允许读取曲库」权限。在插件目录运行 spw.exe --help 查看命令。",
+          "summary": "允许本机同一 Windows 用户的程序控制播放、读取状态和歌词、切换页面。曲库搜索和点歌需「允许读取曲库」权限。在插件目录用 PowerShell 运行 .\\spw.exe install，之后可在任意目录运行 spw --help。",
           "default_value": false
         },
         {
