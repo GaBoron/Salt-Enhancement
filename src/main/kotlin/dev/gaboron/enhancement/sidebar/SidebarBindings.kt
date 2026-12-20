@@ -23,7 +23,10 @@ internal class SidebarBindings private constructor(
     val surface: Site,
     val content: Site,
     val provider: Site,
-    val captionHover: Method,
+    val sidebar: Method,
+    val titleHeight: Dp,
+    val miniPlayer: ProvidableCompositionLocal<Any>,
+    val bottomInset: Method,
     val navigation: ProvidableCompositionLocal<Any>,
     val pushWidth: ProvidableCompositionLocal<Dp?>,
     val expandedWidth: Dp,
@@ -33,33 +36,12 @@ internal class SidebarBindings private constructor(
     fun isExpanded(state: Any) = expandedGetter.invoke(state) as Boolean
 
     companion object {
-        fun resolve(host: Class<*>): SidebarBindings {
-            val loader = host.classLoader
-            val resource = checkNotNull(host.getResource("/" + host.name.replace('.', '/') + ".class"))
-            val connection = resource.openConnection() as JarURLConnection
-            connection.useCaches = false
-            val methods = connection.jarFile.use(::desktopMethods)
-
-            fun marked(name: String): MethodModel {
-                val marker = "com.xuncorp.voxzen.ui.main.$name ("
-                return methods.singleOrNull { method ->
-                    method.code().get().any { it is ConstantInstruction && it.constantValue().toString().startsWith(marker) }
-                } ?: error("找不到唯一的 SPW 界面入口 $name")
-            }
-
-            fun resolve(owner: String, name: String, descriptor: String): Method {
-                val type = MethodType.fromMethodDescriptorString(descriptor, loader)
-                return Class.forName(owner.replace('/', '.'), false, loader)
-                    .getDeclaredMethod(name, *type.parameterArray()).also { check(it.trySetAccessible()) }
-            }
-            fun MethodModel.target() = resolve(owner(), methodName().stringValue(), methodType().stringValue())
-            fun InvokeInstruction.target() = resolve(owner().asInternalName(), name().stringValue(), type().stringValue())
-
+        fun resolve(host: Class<*>): SidebarBindings = with(DesktopUi(host)) {
             val surface = marked("surface.MainSurface")
             val content = marked("NavigationContent")
             val sidebar = marked("sidebar.Sidebar")
-            val caption = marked("titlebar.SidebarCaptionButton")
-            val style = marked("sidebar.sidebarItemStyle")
+            val overlay = marked("NavigationSidebarOverlay")
+            val scaffold = marked("surface.BottomSheetScaffoldContent")
             val window = methods.single { method ->
                 method.owner() != surface.owner() && method.calls().any {
                     it.owner().asInternalName() == surface.owner() && it.name() == surface.methodName() &&
@@ -71,11 +53,21 @@ internal class SidebarBindings private constructor(
             check(surfaceMethod.parameterCount == 5 && surfaceMethod.parameterTypes[3] == Composer::class.java)
             check(contentMethod.parameterCount == 7 && contentMethod.parameterTypes[1] == Modifier::class.java &&
                 contentMethod.parameterTypes.slice(2..4) == listOf(Float::class.java, Float::class.java, Composer::class.java))
-            val captionHover = caption.calls().single {
-                it.type().equalsString("(Landroidx/compose/ui/Modifier;Lkotlin/jvm/functions/Function1;)Landroidx/compose/ui/Modifier;")
+            val sidebarMethod = sidebar.target()
+            check(sidebarMethod.parameterCount == 6 && sidebarMethod.parameterTypes[0] == Modifier::class.java &&
+                sidebarMethod.parameterTypes[1] == Float::class.java && sidebarMethod.parameterTypes[3] == Composer::class.java)
+            // Read the same top and bottom insets that the desktop overlay passes to Sidebar.
+            val titleHeight = overlay.calls().last { it.type().equalsString("()F") }.target().invoke(null) as Float
+            check(titleHeight in 20f..80f)
+            val miniPlayer = overlay.calls().single {
+                it.owner().asInternalName().startsWith("com/xuncorp/voxzen/ui/player/mini/") &&
+                    it.type().equalsString("()Landroidx/compose/runtime/ProvidableCompositionLocal;")
             }.target()
-            // Workshop only replaces Compose calls whose default masks are zero. The desktop
-            // overlay passes 4 to Sidebar for its default ViewModel. Bind inside Sidebar instead.
+            val bottomInset = scaffold.calls().takeWhile { it.type() != overlay.methodType() }.last {
+                it.owner().asInternalName().startsWith("com/xuncorp/voxzen/ui/player/mini/") &&
+                    it.type().equalsString("()F")
+            }.target()
+            check(miniPlayer.genericReturnType.typeName.endsWith("<${bottomInset.declaringClass.name}>"))
             val provider = sidebar.calls().single {
                 it.owner().asInternalName() == "androidx/compose/runtime/CompositionLocalKt" &&
                     it.name().equalsString("CompositionLocalProvider") &&
@@ -93,31 +85,59 @@ internal class SidebarBindings private constructor(
             check(width.isFinite() && width > RailWidth.value)
             check(locals[1].target().genericReturnType.typeName.endsWith("<androidx.compose.ui.unit.Dp>"))
             @Suppress("UNCHECKED_CAST")
-            return SidebarBindings(
+            SidebarBindings(
                 Site(surfaceMethod, window.owner().replace('/', '.')),
                 Site(contentMethod, surfaceMethod.declaringClass.name),
                 Site(provider, sidebar.owner().replace('/', '.')),
-                captionHover,
+                sidebarMethod, titleHeight.dp,
+                miniPlayer.invoke(null) as ProvidableCompositionLocal<Any>, bottomInset,
                 locals[0].target().invoke(null) as ProvidableCompositionLocal<Any>,
                 locals[1].target().invoke(null) as ProvidableCompositionLocal<Dp?>,
-                width.dp, CompactStyle(style.target()), expanded
+                width.dp, CompactStyle(marked("sidebar.sidebarItemStyle").target()), expanded
             )
         }
+    }
+}
 
-        private fun MethodModel.owner() = parent().get().thisClass().asInternalName()
-        private fun MethodModel.calls() = code().get().filterIsInstance<InvokeInstruction>()
+internal class DesktopUi(host: Class<*>) {
+    private val loader = host.classLoader
+    val methods: List<MethodModel>
 
-        private fun desktopMethods(jar: JarFile): List<MethodModel> {
-            val parser = ClassFile.of()
-            return jar.entries().asSequence()
-                .filter { it.name.startsWith("androidx/compose/ui/") && it.name.endsWith(".class") &&
-                    it.name.lastIndexOf('/') == "androidx/compose/ui".length && '$' !in it.name }
-                .flatMap { entry ->
-                    val bytes = jar.getInputStream(entry).use { it.readBytes() }
-                    if ("com.xuncorp.voxzen.ui.main." in bytes.toString(Charsets.ISO_8859_1)) {
-                        parser.parse(bytes).methods().filter { it.code().isPresent }
-                    } else emptyList()
-                }.toList()
-        }
+    init {
+        val resource = checkNotNull(host.getResource("/" + host.name.replace('.', '/') + ".class"))
+        val connection = resource.openConnection() as JarURLConnection
+        connection.useCaches = false
+        methods = connection.jarFile.use(::desktopMethods)
+    }
+
+    fun marked(name: String): MethodModel {
+        val marker = "com.xuncorp.voxzen.ui.main.$name ("
+        return methods.singleOrNull { method ->
+            method.code().get().any { it is ConstantInstruction && it.constantValue().toString().startsWith(marker) }
+        } ?: error("找不到唯一的 SPW 界面入口 $name")
+    }
+
+    private fun resolve(owner: String, name: String, descriptor: String): Method {
+        val type = MethodType.fromMethodDescriptorString(descriptor, loader)
+        return Class.forName(owner.replace('/', '.'), false, loader)
+            .getDeclaredMethod(name, *type.parameterArray()).also { check(it.trySetAccessible()) }
+    }
+    fun MethodModel.target() = resolve(owner(), methodName().stringValue(), methodType().stringValue())
+    fun InvokeInstruction.target() = resolve(owner().asInternalName(), name().stringValue(), type().stringValue())
+
+    fun MethodModel.owner() = parent().get().thisClass().asInternalName()
+    fun MethodModel.calls() = code().get().filterIsInstance<InvokeInstruction>()
+
+    private fun desktopMethods(jar: JarFile): List<MethodModel> {
+        val parser = ClassFile.of()
+        return jar.entries().asSequence()
+            .filter { it.name.startsWith("androidx/compose/ui/") && it.name.endsWith(".class") &&
+                it.name.lastIndexOf('/') == "androidx/compose/ui".length && '$' !in it.name }
+            .flatMap { entry ->
+                val bytes = jar.getInputStream(entry).use { it.readBytes() }
+                if ("com.xuncorp.voxzen.ui.main." in bytes.toString(Charsets.ISO_8859_1)) {
+                    parser.parse(bytes).methods().filter { it.code().isPresent }
+                } else emptyList()
+            }.toList()
     }
 }

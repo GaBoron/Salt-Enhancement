@@ -2,7 +2,6 @@
 
 package dev.gaboron.enhancement.sidebar
 
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,7 +33,8 @@ fun main() {
     val host = SidebarBindings.resolve(WorkshopApi::class.java)
     println("SPW pane width: ${host.expandedWidth}")
     checkWorkshopSites(host)
-    for (density in listOf(1f, 1.25f, 1.5f, 2f)) renderRows(host, density)
+    val ui = DesktopUi(WorkshopApi::class.java)
+    for (density in listOf(1f, 1.25f, 1.5f, 2f)) renderRows(host, ui, density)
 }
 
 // Resolve with the installed Workshop's own call-site checks, without registering a live hook.
@@ -54,9 +54,6 @@ private fun checkWorkshopSites(host: SidebarBindings) {
         lookup.invoke(instance, site.method.declaringClass.name, site.method.name, site.caller, site.parameters)
         checkReplacement(site)
     }
-    val methodLookup = resolver.methods.single { it.parameterTypes.toList() == lookupTypes.drop(1) }
-    val hover = host.captionHover
-    methodLookup.invoke(instance, hover.declaringClass.name, hover.name, hover.parameterTypes.map { it.name })
     println("Workshop resolved all sidebar call sites")
 }
 
@@ -83,70 +80,77 @@ private fun checkReplacement(site: Site) {
 private val lookupTypes = listOf(String::class.java, String::class.java, String::class.java, List::class.java)
 
 @Suppress("UNCHECKED_CAST")
-private fun renderRows(host: SidebarBindings, density: Float) {
+private fun renderRows(host: SidebarBindings, ui: DesktopUi, density: Float) {
     val sidebar = CompactSidebar(host)
-    val layout = host.style.factory.declaringClass
+    val styleFactory = with(ui) { marked("sidebar.sidebarItemStyle").target() }
+    val caption = with(ui) { marked("titlebar.SidebarCaptionButton").target() }
+    val layout = styleFactory.declaringClass
     val styleLocal = layout.declaredMethods.single {
         it.parameterCount == 0 && it.returnType == ProvidableCompositionLocal::class.java
     }.invoke(null) as ProvidableCompositionLocal<Any>
     val row = layout.declaredMethods.single { it.parameterCount == 11 && it.returnType == Void.TYPE }
-    val styleFields = host.style.type.declaredFields.filterNot { java.lang.reflect.Modifier.isStatic(it.modifiers) }
+    val styleFields = styleFactory.returnType.declaredFields.filterNot { java.lang.reflect.Modifier.isStatic(it.modifiers) }
     val playlistMetrics = layout.declaredMethods.single {
         it.parameterTypes.toList() == styleFields.take(2).map { field -> field.type }
     }
-    val platform = host.style.type.declaredMethods.single { it.returnType.isEnum && it.parameterCount == 0 }
-    val dimensions = host.style.type.declaredMethods.single { it.returnType == playlistMetrics.returnType && it.parameterCount == 0 }
+    val platform = styleFactory.returnType.declaredMethods.single { it.returnType.isEnum && it.parameterCount == 0 }
+    val dimensions = styleFactory.returnType.declaredMethods.single { it.returnType == playlistMetrics.returnType && it.parameterCount == 0 }
     val navigation = host.expandedGetter.declaringClass
-    fun state(expanded: Boolean) = navigation.constructors.single { it.parameterCount == 2 }
-        .newInstance(expanded, { _: Boolean -> })
-    var current by mutableStateOf(state(false))
-    var captionClicks = 0
-    var captionCenter = Offset.Unspecified
+    val current = navigation.constructors.single { it.parameterCount == 2 }
+        .newInstance(false, { _: Boolean -> })
+    val routes = NativeRoutes(ui)
     var clicks = 0
     var playlistClicks = 0
     var playlistCenter = Offset.Unspecified
     var iconCenter = Offset.Unspecified
     var visible = Float.NaN
+    var overlayWidth = Float.NaN
+    var measuredWidth = 0f
     val label = "Test navigation"
     val playlistLabel = "Long playlist name with a second line of text"
-    val scene = ImageComposeScene(640, 240, Density(density)) {
+    val scene = ImageComposeScene(640, 460, Density(density)) {
         CompositionLocalProvider(host.navigation provides current) {
             Box(Modifier.fillMaxSize().clipToBounds()) {
                 sidebar.Pane {
-                    val width = host.pushWidth.current ?: 0.dp
-                    visible = width.value
-                    val style = host.style.factory.invoke(null, currentComposer)
-                    Box(Modifier.width(host.expandedWidth).fillMaxHeight().offset(x = width - host.expandedWidth)) {
-                        // The unmodified host subtree requests the full overlay width, including the title inset.
-                        val content: @Composable () -> Unit = {
-                            Column(Modifier.fillMaxSize().padding(top = 40.dp)) {
-                                val icon: @Composable BoxScope.() -> Unit = {
-                                    Box(Modifier.size(20.dp).background(Color.Red).onGloballyPositioned {
-                                        iconCenter = (it.positionInWindow() + Offset(it.size.width / 2f, it.size.height / 2f)) / density
-                                    })
-                                }
-                                row.invoke(null, label, true, null, false, Modifier.clickable { clicks++ },
-                                    null, null, icon, currentComposer, 0, 108)
-                                val currentStyle = styleLocal.current
-                                val metrics = playlistMetrics.invoke(null, platform.invoke(currentStyle), dimensions.invoke(currentStyle))
-                                val cover: @Composable BoxScope.() -> Unit = {
-                                    Box(Modifier.size(28.dp).background(Color.Blue).onGloballyPositioned {
-                                        playlistCenter = (it.positionInWindow() + Offset(it.size.width / 2f, it.size.height / 2f)) / density
-                                    })
-                                }
-                                row.invoke(null, playlistLabel, false, null, false, Modifier.clickable { playlistClicks++ },
-                                    null, metrics, cover, currentComposer, 0, 4)
+                    overlayWidth = host.pushWidth.current?.value ?: -1f
+                    val style = styleFactory.invoke(null, currentComposer)
+                    val content: @Composable () -> Unit = {
+                        Column(Modifier.fillMaxSize().onGloballyPositioned {
+                            measuredWidth = it.size.width / density
+                            check(it.positionInWindow().x / density in -12.5f..0f)
+                        }) {
+                            routes.Items()
+                            val icon: @Composable BoxScope.() -> Unit = {
+                                Box(Modifier.size(20.dp).background(Color.Red).onGloballyPositioned {
+                                    iconCenter = (it.positionInWindow() + Offset(it.size.width / 2f, it.size.height / 2f)) / density
+                                })
                             }
+                            row.invoke(null, label, true, null, false, Modifier.clickable { clicks++ },
+                                null, null, icon, currentComposer, 0, 108)
+                            val currentStyle = styleLocal.current
+                            val metrics = playlistMetrics.invoke(null, platform.invoke(currentStyle), dimensions.invoke(currentStyle))
+                            val cover: @Composable BoxScope.() -> Unit = {
+                                Box(Modifier.size(28.dp).background(Color.Blue).onGloballyPositioned {
+                                    playlistCenter = (it.positionInWindow() + Offset(it.size.width / 2f, it.size.height / 2f)) / density
+                                })
+                            }
+                            row.invoke(null, playlistLabel, false, null, false, Modifier.clickable { playlistClicks++ },
+                                null, metrics, cover, currentComposer, 0, 4)
                         }
-                        sidebar.SidebarPane(listOf(arrayOf(styleLocal provides style), content))
+                    }
+                    val args = listOf(arrayOf(styleLocal provides style), content)
+                    sidebar.PinnedNavigation(page = { visible = it.value }) {
+                        sidebar.SidebarPane(args)
+                    }
+                    if (overlayWidth == 0f) {
+                        val hidden: @Composable () -> Unit = { error("Duplicate overlay content") }
+                        sidebar.SidebarPane(listOf(args[0], hidden))
                     }
                 }
-                val buttonX by animateDpAsState(if (host.isExpanded(current)) 176.dp else 48.dp, tween(220))
-                Box(Modifier.absoluteOffset(x = buttonX)) {
-                    val hover = host.captionHover.invoke(null, Modifier, { _: Boolean -> }) as Modifier
-                    Box(sidebar.captionModifier(hover).size(40.dp).clickable { captionClicks++ }.onGloballyPositioned {
-                        captionCenter = (it.positionInWindow() + Offset(it.size.width / 2f, it.size.height / 2f)) / density
-                    })
+                // Windows places the collapsed button after a 40 dp logo and two 4 dp spacers.
+                val buttonX = if (host.isExpanded(current)) 176.dp else 48.dp
+                Box(Modifier.absoluteOffset(x = buttonX).height(host.titleHeight)) {
+                    caption.invoke(null, null, currentComposer, 0, 1)
                 }
             }
         }
@@ -156,15 +160,51 @@ private fun renderRows(host: SidebarBindings, density: Float) {
         scene.render(time).close()
         time += 32_000_000L
     }
+    fun checkCaption() {
+        val y = (12 * density).roundToInt()
+        fun scanLine(): List<Int> {
+            scene.render(time).use { image ->
+                time += 32_000_000L
+                Bitmap.makeFromImage(image).use { pixels ->
+                    return List((96 * density).roundToInt()) { x -> pixels.getColor(x, y) }
+                }
+            }
+        }
+        val before = scanLine()
+        scene.sendPointerEvent(PointerEventType.Move, Offset(68f, 20f) * density)
+        repeat(8) { frame() }
+        val after = scanLine()
+        val hover = before.indices.filter { before[it] != after[it] }
+        check(hover.isNotEmpty()) { "The native button did not show its hover state" }
+        check(hover.first() >= (visible * density).roundToInt()) { "Hover overlaps the sidebar at ${hover.first()}" }
+        scene.sendPointerEvent(PointerEventType.Move, Offset(160f, 20f) * density)
+    }
     fun checkVisibleIcons() {
         scene.render(time).use { image ->
             Bitmap.makeFromImage(image).use { pixels ->
-                val x = (28 * density).roundToInt()
+                val x = (24 * density).roundToInt()
+                val y = (60 * density).roundToInt()
+                val colors = buildSet {
+                    for (dx in -9..9) for (dy in -9..9) {
+                        add(pixels.getColor(x + (dx * density).roundToInt(), y + (dy * density).roundToInt()))
+                    }
+                }
+                check(colors.size > 3) { "The native Track icon is missing: $colors" }
                 check(pixels.getColor(x, (iconCenter.y * density).roundToInt()) == 0xffff0000.toInt()) {
                     "The route icon is outside the visible clip"
                 }
-                check(pixels.getColor(x, (playlistCenter.y * density).roundToInt()) == 0xff0000ff.toInt()) {
+                val coverY = (playlistCenter.y * density).roundToInt()
+                check(pixels.getColor(x, coverY) == 0xff0000ff.toInt()) {
                     "The playlist cover is outside the visible clip"
+                }
+                // A zero-width Text node can still draw its first glyph outside its bounds.
+                val halfHeight = (12 * density).roundToInt()
+                for (py in coverY - halfHeight..coverY + halfHeight) {
+                    for (px in (39 * density).roundToInt() until (48 * density).roundToInt()) {
+                        check(pixels.getColor(px, py) == pixels.getColor(0, py)) {
+                            "Playlist text leaked into the compact sidebar at ($px, $py)"
+                        }
+                    }
                 }
             }
         }
@@ -179,45 +219,84 @@ private fun renderRows(host: SidebarBindings, density: Float) {
     }
     try {
         repeat(3) { frame() }
-        check(visible == 56f && abs(iconCenter.x - 28f) < 1 && labelWidth(label) == 0)
-        check(abs(playlistCenter.x - 28f) < 1 && labelWidth(playlistLabel) == 0)
+        check(visible == 48f && abs(iconCenter.x - 24f) < 1 && labelWidth(label) == 0)
+        check(abs(playlistCenter.x - 24f) < 1 && labelWidth(playlistLabel) == 0)
         checkVisibleIcons()
-        check(abs(captionCenter.x - 84f) < 1)
-        click(Offset(54f, 20f))
-        check(captionClicks == 0)
-        click(Offset(98f, 20f))
-        check(captionClicks == 1)
+        check(overlayWidth == 0f && measuredWidth == 72f)
+        checkCaption()
+        click(Offset(24f, 100f))
+        frame()
+        check(routes.albumSelected && !host.isExpanded(current))
+        click(Offset(24f, 60f))
+        frame()
+        check(!routes.albumSelected && !host.isExpanded(current))
         val compactY = iconCenter.y
         click(iconCenter)
         click(playlistCenter)
-        click(Offset(72f, compactY))
+        click(Offset(50f, compactY))
         check(clicks == 1 && playlistClicks == 1)
-        current = state(true)
+        click(Offset(46f, 20f))
+        check(!host.isExpanded(current))
+        click(Offset(68f, 20f))
+        check(host.isExpanded(current))
         val widths = List(12) {
             frame()
-            check(abs(iconCenter.y - compactY) < 1 && iconCenter.x in 27f..37f)
+            check(abs(iconCenter.y - compactY) < 1 && iconCenter.x in 23f..37f)
             visible
         }
-        check(widths.zipWithNext().all { (a, b) -> a <= b } && widths.any { it > 56f && it < 220f })
+        check(widths.zipWithNext().all { (a, b) -> a <= b } && widths.any { it > 48f && it < 220f })
         check(visible == 220f && labelWidth(label) > 0 && labelWidth(playlistLabel) > 0)
-        check(abs(captionCenter.x - 196f) < 1)
+        check(overlayWidth == 0f && measuredWidth == 220f)
         click(Offset(72f, compactY))
         check(clicks == 2 && playlistClicks == 1)
-        current = state(false)
+        click(Offset(196f, 20f))
+        check(!host.isExpanded(current))
         val closing = List(12) {
             frame()
-            check(abs(iconCenter.y - compactY) < 1 && iconCenter.x in 27f..37f)
+            check(abs(iconCenter.y - compactY) < 1 && iconCenter.x in 23f..37f)
             visible
         }
         check(closing.zipWithNext().all { (a, b) -> a >= b })
-        check(visible == 56f && abs(iconCenter.x - 28f) < 1 && labelWidth(label) == 0 && labelWidth(playlistLabel) == 0)
+        check(visible == 48f && abs(iconCenter.x - 24f) < 1 && labelWidth(label) == 0 && labelWidth(playlistLabel) == 0)
         checkVisibleIcons()
-        check(abs(captionCenter.x - 84f) < 1)
+        check(overlayWidth == 0f && measuredWidth == 72f)
         sidebar.close()
         repeat(12) { frame() }
-        check(visible == 0f && abs(captionCenter.x - 68f) < 1)
-        println("Clipped overlay, native rows and caption button passed at density $density")
+        check(overlayWidth == -1f)
+        println("Pinned sidebar, Track / Album navigation, playlist and caption hover passed at density $density")
     } finally {
         scene.close()
+    }
+}
+
+private class NativeRoutes(desktop: DesktopUi) {
+    private val ui = "com.xuncorp.voxzen.ui."
+    private fun instance(name: String, vararg args: Any): Any =
+        Class.forName(name).constructors.single { it.parameterCount == args.size }.newInstance(*args)
+
+    private val track = Class.forName(ui + "navigation.ScreenRoute\$Track").getField("INSTANCE").get(null)
+    private val album = Class.forName(ui + "navigation.ScreenRoute\$Album").getField("INSTANCE").get(null)
+    @Suppress("UNCHECKED_CAST")
+    private val history = instance("androidx.navigation3.runtime.NavBackStack") as MutableList<Any>
+    private val navigator = run {
+        val sheet = instance("com.moriafly.salt.ui.BottomSheetState",
+            Class.forName("com.moriafly.salt.ui.BottomSheetValue").getField("Collapsed").get(null),
+            Density(1f), tween<Float>(220), { _: Any -> true })
+        val player = instance(ui + "component.PlayerSheetState", sheet)
+        history.add(track)
+        instance(ui + "navigation.Navigator", track, setOf(track, album), history, player)
+    }
+    @Suppress("UNCHECKED_CAST")
+    private val local = Class.forName(ui + "navigation.AppNavigationKt")
+        .getMethod("getLocalNavigator").invoke(null) as ProvidableCompositionLocal<Any>
+    private val route = with(desktop) { marked("sidebar.SidebarRouteItem").target() }
+    private val items = listOf(track, album).map { route.parameterTypes[0].constructors.single().newInstance(it) }
+    val albumSelected get() = history.last() == album
+
+    @Composable
+    fun Items() {
+        CompositionLocalProvider(local provides navigator) {
+            for (item in items) route.invoke(null, item, currentComposer, 0)
+        }
     }
 }
