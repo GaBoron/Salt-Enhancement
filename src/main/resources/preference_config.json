@@ -39,6 +39,13 @@
       "preferences": [
         {
           "type": "switch",
+          "key": "player_bar_right_gap",
+          "title": "点击播放条右侧空白打开播放页",
+          "summary": "点击播放队列按钮与「…」之间的空白处，效果与点击左侧歌曲信息相同。需要 Hook 权限。",
+          "default_value": false
+        },
+        {
+          "type": "switch",
           "key": "compact_sidebar",
           "title": "收起侧栏时保留图标",
           "summary": "收起后可直接点击图标切换页面。再次点击侧栏按钮可展开文字。需要 Hook 权限。",

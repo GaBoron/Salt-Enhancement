@@ -10,6 +10,7 @@ import com.xuncorp.spw.workshop.api.config.ConfigHelper
 import com.xuncorp.spw.workshop.api.config.ConfigManager
 import dev.gaboron.enhancement.audio.AudioFormats
 import dev.gaboron.enhancement.audio.AudioImport
+import dev.gaboron.enhancement.player.PlayerBarGap
 import dev.gaboron.enhancement.shortcuts.ExtraShortcuts
 import dev.gaboron.enhancement.sidebar.SidebarEnhancements
 import dev.gaboron.enhancement.smtc.SmtcFix
@@ -18,6 +19,7 @@ import java.util.function.Consumer
 class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     private var settings: ConfigManager? = null
     private var audio: AudioImport? = null
+    private var playerBar: PlayerBarGap? = null
     private var sidebar: SidebarEnhancements? = null
     private val smtc = SmtcFix(context)
     private val shortcuts = ExtraShortcuts(::warn)
@@ -45,15 +47,18 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         val formats = AudioFormats(config.get("extra_audio", false), config.get("audio_containers", false))
         val compact = config.get("compact_sidebar", false)
         val lineIcons = config.get("sidebar_line_icons", false)
-        if ((compact || lineIcons || formats.extensions.isNotEmpty()) &&
+        val rightGap = config.get("player_bar_right_gap", false)
+        if ((compact || lineIcons || rightGap || formats.extensions.isNotEmpty()) &&
             !WorkshopApi.manager.isPermissionGranted(PluginPermission.CLASS_TRANSFORM)
         ) {
             removeAudio()
+            removePlayerBar()
             removeSidebar()
             warn("请授予 Salt Enhancement 的 Hook 权限，然后重新启用插件。")
             return
         }
         configureAudio(formats)
+        configurePlayerBar(rightGap)
         configureSidebar(compact, lineIcons)
     }
 
@@ -76,6 +81,26 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     private fun removeAudio() {
         audio?.close()
         audio = null
+    }
+
+    private fun configurePlayerBar(enabled: Boolean) {
+        if (!enabled) {
+            removePlayerBar()
+            return
+        }
+        if (playerBar != null) return
+        try {
+            playerBar = PlayerBarGap.resolve(WorkshopApi::class.java).also { it.install(WorkshopApi.hookRegistrar) }
+        } catch (failure: Exception) {
+            reportUnavailable("播放条右侧跳转", failure)
+        } catch (failure: LinkageError) {
+            reportUnavailable("播放条右侧跳转", failure)
+        }
+    }
+
+    private fun removePlayerBar() {
+        playerBar?.close()
+        playerBar = null
     }
 
     private fun configureSidebar(compact: Boolean, lineIcons: Boolean) {
@@ -119,6 +144,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             shortcuts.close()
             smtc.stop(updating)
             removeAudio()
+            removePlayerBar()
             removeSidebar()
         }
     }

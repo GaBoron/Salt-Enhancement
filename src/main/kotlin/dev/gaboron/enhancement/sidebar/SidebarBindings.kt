@@ -5,18 +5,9 @@ import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import java.lang.classfile.ClassFile
-import java.lang.classfile.MethodModel
-import java.lang.classfile.instruction.ConstantInstruction
-import java.lang.classfile.instruction.InvokeInstruction
-import java.lang.invoke.MethodType
+import dev.gaboron.enhancement.ui.DesktopUi
+import dev.gaboron.enhancement.ui.Site
 import java.lang.reflect.Method
-import java.net.JarURLConnection
-import java.util.jar.JarFile
-
-internal class Site(val method: Method, val caller: String) {
-    val parameters = method.parameterTypes.takeWhile { it != Composer::class.java }.map { it.name }
-}
 
 /** Resolve the desktop call sites before registering any replacements. SPW relocates UI classes between builds. */
 internal class SidebarBindings private constructor(
@@ -91,55 +82,12 @@ internal class SidebarBindings private constructor(
     }
 }
 
-internal class DesktopUi(host: Class<*>) {
-    private val loader = host.classLoader
-    val methods: List<MethodModel>
-
-    init {
-        val resource = checkNotNull(host.getResource("/" + host.name.replace('.', '/') + ".class"))
-        val connection = resource.openConnection() as JarURLConnection
-        connection.useCaches = false
-        methods = connection.jarFile.use(::desktopMethods)
-    }
-
-    fun marked(name: String): MethodModel {
-        val marker = "com.xuncorp.voxzen.ui.main.$name ("
-        return methods.singleOrNull { method ->
-            method.code().get().any { it is ConstantInstruction && it.constantValue().toString().startsWith(marker) }
-        } ?: error("找不到唯一的 SPW 界面入口 $name")
-    }
-
-    fun sidebarProvider(): Site {
-        val sidebar = marked("sidebar.Sidebar")
-        val provider = sidebar.calls().single {
-            it.owner().asInternalName() == "androidx/compose/runtime/CompositionLocalKt" &&
-                it.name().equalsString("CompositionLocalProvider") &&
-                it.type().equalsString("([Landroidx/compose/runtime/ProvidedValue;Lkotlin/jvm/functions/Function2;Landroidx/compose/runtime/Composer;I)V")
-        }.target()
-        return Site(provider, sidebar.owner().replace('/', '.'))
-    }
-
-    private fun resolve(owner: String, name: String, descriptor: String): Method {
-        val type = MethodType.fromMethodDescriptorString(descriptor, loader)
-        return Class.forName(owner.replace('/', '.'), false, loader)
-            .getDeclaredMethod(name, *type.parameterArray()).also { check(it.trySetAccessible()) }
-    }
-    fun MethodModel.target() = resolve(owner(), methodName().stringValue(), methodType().stringValue())
-    fun InvokeInstruction.target() = resolve(owner().asInternalName(), name().stringValue(), type().stringValue())
-
-    fun MethodModel.owner() = parent().get().thisClass().asInternalName()
-    fun MethodModel.calls() = code().get().filterIsInstance<InvokeInstruction>()
-
-    private fun desktopMethods(jar: JarFile): List<MethodModel> {
-        val parser = ClassFile.of()
-        return jar.entries().asSequence()
-            .filter { it.name.startsWith("androidx/compose/ui/") && it.name.endsWith(".class") &&
-                it.name.lastIndexOf('/') == "androidx/compose/ui".length && '$' !in it.name }
-            .flatMap { entry ->
-                val bytes = jar.getInputStream(entry).use { it.readBytes() }
-                if ("com.xuncorp.voxzen.ui.main." in bytes.toString(Charsets.ISO_8859_1)) {
-                    parser.parse(bytes).methods().filter { it.code().isPresent }
-                } else emptyList()
-            }.toList()
-    }
+internal fun DesktopUi.sidebarProvider(): Site {
+    val sidebar = marked("sidebar.Sidebar")
+    val provider = sidebar.calls().single {
+        it.owner().asInternalName() == "androidx/compose/runtime/CompositionLocalKt" &&
+            it.name().equalsString("CompositionLocalProvider") &&
+            it.type().equalsString("([Landroidx/compose/runtime/ProvidedValue;Lkotlin/jvm/functions/Function2;Landroidx/compose/runtime/Composer;I)V")
+    }.target()
+    return Site(provider, sidebar.owner().replace('/', '.'))
 }

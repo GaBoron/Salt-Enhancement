@@ -5,6 +5,7 @@ package dev.gaboron.enhancement.sidebar
 import androidx.compose.runtime.*
 import com.xuncorp.spw.workshop.api.WorkshopApi
 import com.xuncorp.spw.workshop.api.hook.HookRegistrar
+import dev.gaboron.enhancement.ui.DesktopUi
 
 /** Both options share one sidebar style provider. Only compact mode changes the main window layout. */
 internal class SidebarEnhancements(private val registrar: HookRegistrar) : AutoCloseable {

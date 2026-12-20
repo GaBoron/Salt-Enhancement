@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import com.moriafly.salt.ui.SaltTheme
 import com.xuncorp.spw.workshop.api.hook.HookRegistrar
+import dev.gaboron.enhancement.ui.DesktopUi
 import java.lang.classfile.Instruction
 import java.lang.classfile.instruction.InvokeInstruction
 import java.lang.reflect.Method

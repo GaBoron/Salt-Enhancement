@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.xuncorp.spw.workshop.api.hook.HookRegistrar
 import com.xuncorp.spw.workshop.api.hook.UiHookCall
+import dev.gaboron.enhancement.ui.Site
 
 internal class CompactSidebar(private val host: SidebarBindings) : AutoCloseable {
     val style get() = host.style

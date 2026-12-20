@@ -2,7 +2,6 @@
 
 package dev.gaboron.enhancement.sidebar
 
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,14 +22,10 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.moriafly.salt.ui.SaltTheme
 import com.xuncorp.spw.workshop.api.WorkshopApi
+import dev.gaboron.enhancement.ui.DesktopUi
+import dev.gaboron.enhancement.ui.TestNavigation
+import dev.gaboron.enhancement.ui.checkWorkshopSites
 import org.jetbrains.skia.Bitmap
-import java.lang.classfile.ClassFile
-import java.lang.classfile.Instruction
-import java.lang.classfile.instruction.ConstantInstruction
-import java.lang.classfile.instruction.InvokeInstruction
-import java.lang.invoke.MethodType
-import java.lang.reflect.Method
-import java.net.JarURLConnection
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -39,69 +34,13 @@ fun main() {
     val host = SidebarBindings.resolve(ui)
     println("SPW pane width: ${host.expandedWidth}")
     val icons = IconBindings.resolve(ui)
-    checkWorkshopSites(host, ui.sidebarProvider(), icons)
+    checkWorkshopSites(host.surface, host.content, ui.sidebarProvider(), methods = listOf(icons.slot, icons.size))
+    println("Workshop resolved the sidebar call sites and transformed the icon methods")
     for (density in listOf(1f, 1.25f, 1.5f, 2f)) {
         renderLineIcons(ui, icons, density)
         renderRows(host, ui, icons, density)
     }
 }
-
-// Resolve with the installed Workshop's own call-site checks, without registering a live hook.
-private fun checkWorkshopSites(host: SidebarBindings, provider: Site, icons: IconBindings) {
-    val api = WorkshopApi::class.java
-    val connection = api.getResource("WorkshopApi.class")!!.openConnection() as JarURLConnection
-    connection.useCaches = false
-    val types = connection.jarFile.use { jar ->
-        jar.entries().asSequence().map { it.name }
-            .filter { it.startsWith("com/xuncorp/voxzen/workshop/hooks/") && it.endsWith(".class") && '$' !in it }
-            .map { api.classLoader.loadClass(it.removeSuffix(".class").replace('/', '.')) }
-            .toList()
-    }
-    val resolver = types.single { type -> type.methods.any { it.parameterTypes.toList() == lookupTypes } }
-    val instance = resolver.fields.single { it.type == resolver }.get(null)
-    val lookup = resolver.declaredMethods.single { it.parameterTypes.toList() == lookupTypes }
-    for (site in listOf(host.surface, host.content, provider)) {
-        lookup.invoke(instance, site.method.declaringClass.name, site.method.name, site.caller, site.parameters)
-        checkReplacement(site)
-    }
-    val lookupMethod = resolver.declaredMethods.single {
-        it.parameterTypes.toList() == listOf(String::class.java, String::class.java, List::class.java)
-    }
-    val transformer = types.flatMap { it.constructors.toList() }.single {
-        it.parameterTypes.toList() == listOf(Method::class.java)
-    }
-    val transform = transformer.declaringClass.methods.single { it.returnType == ByteArray::class.java }
-    for (method in listOf(icons.slot, icons.size)) {
-        val type = method.declaringClass
-        lookupMethod.invoke(instance, type.name, method.name, method.parameterTypes.map { it.name })
-        val bytes = type.getResourceAsStream("/" + type.name.replace('.', '/') + ".class")!!.use { it.readBytes() }
-        val result = transform.invoke(transformer.newInstance(method), type.name, bytes) as ByteArray
-        check("WorkshopHookBridge" in result.toString(Charsets.ISO_8859_1)) { "Hook failed for $method" }
-    }
-    println("Workshop resolved the sidebar call sites and transformed the icon methods")
-}
-
-// Resolution alone can succeed even when Workshop takes the native fallback for a nonzero default mask.
-private fun checkReplacement(site: Site) {
-    val method = site.method
-    val trailing = method.parameterCount - site.parameters.size - 1
-    if (trailing == 1) return
-    check(trailing == 2 && site.parameters.size < 10)
-    val path = "/" + site.caller.replace('.', '/') + ".class"
-    val caller = ClassFile.of().parse(method.declaringClass.getResourceAsStream(path)!!.use { it.readBytes() })
-    val descriptor = MethodType.methodType(method.returnType, method.parameterTypes.toList()).descriptorString()
-    val (mask, _) = caller.methods().flatMap { body ->
-        body.code().orElse(null)?.filterIsInstance<Instruction>()?.zipWithNext().orEmpty()
-    }.single { (_, call) ->
-        call is InvokeInstruction && call.owner().asInternalName().replace('/', '.') == method.declaringClass.name &&
-            call.name().equalsString(method.name) && call.type().equalsString(descriptor)
-    }
-    check((mask as? ConstantInstruction)?.constantValue()?.toString() == "0") {
-        "Workshop skips the replacement for $method because its default mask is not zero"
-    }
-}
-
-private val lookupTypes = listOf(String::class.java, String::class.java, String::class.java, List::class.java)
 
 // Reproduce the native icon slot with the modifier that the size hook returns.
 // Insert the second icon after enabling, then change its drawing without replacing the row.
@@ -376,32 +315,14 @@ private fun renderRows(host: SidebarBindings, ui: DesktopUi, bindings: IconBindi
 }
 
 private class NativeRoutes(desktop: DesktopUi) {
-    private val ui = "com.xuncorp.voxzen.ui."
-    private fun instance(name: String, vararg args: Any): Any =
-        Class.forName(name).constructors.single { it.parameterCount == args.size }.newInstance(*args)
-
-    private val track = Class.forName(ui + "navigation.ScreenRoute\$Track").getField("INSTANCE").get(null)
-    private val album = Class.forName(ui + "navigation.ScreenRoute\$Album").getField("INSTANCE").get(null)
-    @Suppress("UNCHECKED_CAST")
-    private val history = instance("androidx.navigation3.runtime.NavBackStack") as MutableList<Any>
-    private val navigator = run {
-        val sheet = instance("com.moriafly.salt.ui.BottomSheetState",
-            Class.forName("com.moriafly.salt.ui.BottomSheetValue").getField("Collapsed").get(null),
-            Density(1f), tween<Float>(220), { _: Any -> true })
-        val player = instance(ui + "component.PlayerSheetState", sheet)
-        history.add(track)
-        instance(ui + "navigation.Navigator", track, setOf(track, album), history, player)
-    }
-    @Suppress("UNCHECKED_CAST")
-    private val local = Class.forName(ui + "navigation.AppNavigationKt")
-        .getMethod("getLocalNavigator").invoke(null) as ProvidableCompositionLocal<Any>
+    private val navigation = TestNavigation()
     private val route = with(desktop) { marked("sidebar.SidebarRouteItem").target() }
-    private val items = listOf(track, album).map { route.parameterTypes[0].constructors.single().newInstance(it) }
-    val albumSelected get() = history.last() == album
+    private val items = listOf(navigation.track, navigation.album).map { route.parameterTypes[0].constructors.single().newInstance(it) }
+    val albumSelected get() = navigation.albumSelected
 
     @Composable
     fun Items() {
-        CompositionLocalProvider(local provides navigator) {
+        CompositionLocalProvider(navigation.local provides navigation.navigator) {
             for (item in items) route.invoke(null, item, currentComposer, 0)
         }
     }
