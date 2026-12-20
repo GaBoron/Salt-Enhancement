@@ -1,8 +1,14 @@
-@file:OptIn(com.xuncorp.spw.workshop.api.UnstableSpwWorkshopApi::class)
+@file:OptIn(
+    com.moriafly.salt.ui.UnstableSaltUiApi::class,
+    com.xuncorp.spw.workshop.api.UnstableSpwWorkshopApi::class
+)
 
 package dev.gaboron.enhancement.player
 
 import androidx.compose.runtime.*
+import com.moriafly.salt.ui.SaltTheme
+import com.moriafly.salt.ui.material.GlassEffect
+import com.moriafly.salt.ui.material.LocalGlassEffect
 import com.xuncorp.spw.workshop.api.hook.HookRegistrar
 import dev.gaboron.enhancement.ui.DesktopUi
 import dev.gaboron.enhancement.ui.Site
@@ -24,8 +30,23 @@ internal class VolumeDevicePicker private constructor(
 
     @Composable
     private fun Content() {
-        // SPW owns the live output list, follow-system default and saved selection.
-        if (active) devices.invoke(null, currentComposer, 0)
+        if (active) {
+            // SaltUI blurs the main window, but the volume popup isn't in that
+            // capture. Back its transparent pixels so the dB text can't show through.
+            val base = SaltTheme.colors.popup.copy(alpha = 1f)
+            val effect = when (val glass = SaltTheme.glassEffect) {
+                is GlassEffect.Solid -> glass.copy(
+                    lightColor = glass.lightColor.copy(alpha = 1f),
+                    darkColor = glass.darkColor.copy(alpha = 1f)
+                )
+                is GlassEffect.Regular -> glass.copy(lightColor = base, darkColor = base)
+                else -> GlassEffect.Regular(lightColor = base, darkColor = base)
+            }
+            CompositionLocalProvider(LocalGlassEffect provides effect) {
+                // SPW owns the live output list, follow-system default and saved selection.
+                devices.invoke(null, currentComposer, 0)
+            }
+        }
         site.method.invoke(null, currentComposer, 0)
     }
 

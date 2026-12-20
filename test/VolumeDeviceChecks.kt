@@ -6,22 +6,28 @@
 
 package dev.gaboron.enhancement.player
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.dp
+import com.moriafly.salt.ui.SaltConfigs
 import com.moriafly.salt.ui.SaltTheme
+import com.moriafly.salt.ui.material.GlassEffect
+import com.moriafly.salt.ui.popup.PopupMenuBackdrop
 import com.moriafly.salt.ui.popup.PopupState
 import com.xuncorp.spw.workshop.api.WorkshopApi
 import com.xuncorp.spw.workshop.api.hook.UiHookCall
 import dev.gaboron.enhancement.ui.DesktopUi
 import dev.gaboron.enhancement.ui.TestUiRegistrar
 import dev.gaboron.enhancement.ui.WorkshopUi
+import org.jetbrains.skia.Bitmap
 import java.lang.classfile.ClassFile
 import java.lang.classfile.ClassTransform
 import java.lang.classfile.instruction.FieldInstruction
@@ -109,10 +115,15 @@ internal fun checkVolumeDevices() {
     val speakers = device.newInstance("speakers", "Speakers", "High Definition Audio", true, false, false, 2)
     fun publish(vararg outputs: Any) = update.invoke(monitor.getField("INSTANCE").get(null), outputs.toList())
     val state = PopupState(true)
-    val scene = ImageComposeScene(640, 400) {
-        SaltTheme {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
-                Box { popup.invoke(null, state, currentComposer, 0) }
+    val scene = ImageComposeScene(460, 270) {
+        SaltTheme(configs = SaltConfigs.default(isDarkTheme = true), glassEffect = GlassEffect.Transparent) {
+            Box(Modifier.fillMaxSize().background(Color(0xff60721e))) {
+                PopupMenuBackdrop(Modifier.fillMaxSize()) {
+                    // A sharp edge in the main window, behind the part of the
+                    // device list that extends beyond the volume popup.
+                    Box(Modifier.offset(372.dp, 130.dp).size(4.dp, 20.dp).background(Color.White))
+                    Box(Modifier.offset(40.dp, 210.dp)) { popup.invoke(null, state, currentComposer, 0) }
+                }
             }
         }
     }
@@ -122,6 +133,10 @@ internal fun checkVolumeDevices() {
             time += 50_000_000
             scene.render(time).close()
         }
+    }
+    fun frame(): Bitmap {
+        time += 50_000_000
+        return scene.render(time).use { Bitmap.makeFromImage(it) }
     }
     fun nodes() = scene.semanticsOwners.flatMap { it.getAllSemanticsNodes(mergingEnabled = false) }
     fun labels() = nodes().mapNotNull { node ->
@@ -151,17 +166,22 @@ internal fun checkVolumeDevices() {
         val firstSlider = slider().boundsInRoot
         check(VolumeHost.requests.isEmpty())
 
-        // Devices can appear after opening the popup. A choice made in settings
-        // should also be visible immediately, without sending a second command.
+        // Devices can appear after opening the popup.
         publish(headphones, speakers)
-        VolumeHost.audioOutputDeviceId = "speakers"
-        render()
-        check(labels()[1].first.contains("Speakers") && VolumeHost.requests.isEmpty())
-        click(labels()[1].second.center)
+        frame().use { before ->
+            clickLabel(follow)
+            val usb = labels().single { it.first == "USB Headphones" }.second
+            frame().use { after -> checkMenuBackdrop(before, after, initial.last().second, usb) }
+        }
         clickLabel("USB Headphones")
         check(VolumeHost.requests == listOf("usb") && VolumeHost.audioOutputDeviceId == "usb")
         check(labels()[1].first == "USB Headphones")
-        clickLabel("USB Headphones")
+
+        // A choice made in settings should be visible without sending a second command.
+        VolumeHost.audioOutputDeviceId = "speakers"
+        render()
+        check(labels()[1].first.contains("Speakers") && VolumeHost.requests == listOf("usb"))
+        click(labels()[1].second.center)
         clickLabel(follow)
         check(VolumeHost.requests == listOf("usb", "follow_system") && VolumeHost.audioOutputDeviceId == "follow_system")
         check(labels()[1].first == follow && firstSlider == slider().boundsInRoot)
@@ -172,10 +192,27 @@ internal fun checkVolumeDevices() {
         render()
         check(labels().size == 2 && slider().boundsInRoot == firstSlider)
         check(slider().config[SemanticsProperties.ProgressBarRangeInfo].current == VolumeHost.lastVolume)
-        println("Checked the SPW volume popup, device list updates, output selection, follow system, slider and disable")
+        println("Checked the SPW volume popup, menu backdrop, device updates, selection, follow system, slider and disable")
     } finally {
         VolumeHost.picker.close()
         publish()
         scene.close()
+    }
+}
+
+private fun checkMenuBackdrop(before: Bitmap, after: Bitmap, volume: Rect, usb: Rect) {
+    // White text and the test stripe have a strong blue channel against dark green.
+    fun Bitmap.blue(x: Int, y: Int) = getColor(x, y) and 255
+
+    // In the empty gutter left of the device name, the volume text must disappear.
+    fun Bitmap.peak() = (usb.left.toInt() - 24 until usb.left.toInt() - 4).maxOf { x ->
+        (volume.top.toInt() until volume.bottom.toInt()).maxOf { y -> blue(x, y) }
+    }
+    check(before.peak() > 200) { "Test menu did not overlap the volume text" }
+    check(after.peak() < 130) { "Volume text visible through device menu" }
+
+    // Blur softens the stripe's center and spreads its light beyond the edge.
+    check(after.blue(374, 140) < 180 && after.blue(369, 140) > after.blue(350, 140) + 5) {
+        "Missing main-window blur behind device menu"
     }
 }
