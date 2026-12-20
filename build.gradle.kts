@@ -34,7 +34,8 @@ spmod {
     PluginPermissions = listOf(
         PluginPermission.CLASS_TRANSFORM,
         PluginPermission.KEY_BINDINGS,
-        PluginPermission.LIBRARY_READ
+        PluginPermission.LIBRARY_READ,
+        PluginPermission.LIBRARY_WRITE
     )
 }
 
@@ -64,6 +65,7 @@ fun hostCheck(name: String, entry: String, purpose: String) = tasks.register<Jav
 val checkSidebar = hostCheck("checkSidebar", "sidebar.SidebarChecksKt", "Check sidebar bindings and rendering")
 val checkShortcuts = hostCheck("checkShortcuts", "shortcuts.ShortcutChecksKt", "Check optional SPW keyboard actions")
 val checkPosition = hostCheck("checkPosition", "player.PositionChecksKt", "Check playback position across SPW restarts")
+val checkLibraryRefresh = hostCheck("checkLibraryRefresh", "library.LibraryRefreshChecksKt", "Check startup music library refresh")
 val checkPlayerBar = hostCheck("checkPlayerBar", "player.PlayerBarChecksKt", "Check player bar navigation and click targets")
 val checkLyricsCopy = hostCheck("checkLyricsCopy", "player.LyricsCopyChecksKt", "Check the SPW lyrics submenu and clipboard formats")
 val checkAutoCenterCover = hostCheck("checkAutoCenterCover", "player.AutoCenterCoverChecksKt", "Check SPW cover centering and lyrics visibility")
@@ -74,6 +76,6 @@ hostCheck("identityCheck", "smtc.IdentityChecksKt", "Exercise temporary Windows 
 
 tasks.test {
     // The integration checks use SPW's own runtime in a separate JVM.
-    dependsOn(checkSidebar, checkPlayerBar, checkLyricsCopy, checkAutoCenterCover, checkKeepAwake, checkShortcuts, checkPosition, checkSmtc)
+    dependsOn(checkSidebar, checkPlayerBar, checkLyricsCopy, checkAutoCenterCover, checkKeepAwake, checkShortcuts, checkPosition, checkLibraryRefresh, checkSmtc)
     enabled = false
 }

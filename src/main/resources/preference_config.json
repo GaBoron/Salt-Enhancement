@@ -6,6 +6,13 @@
       "preferences": [
         {
           "type": "switch",
+          "key": "refresh_library_on_startup",
+          "title": "启动时自动刷新音乐库",
+          "summary": "从下次启动椒盐起，自动扫描已添加的音乐文件夹。需要「允许写入曲库」权限。",
+          "default_value": false
+        },
+        {
+          "type": "switch",
           "key": "extra_audio",
           "title": "扩展音频格式",
           "summary": "支持导入 WMA、M4B、MP2、OGA、MKA 等，并为 Apple Lossless 补充解码。开启后请重新扫描音乐目录。需要 Hook 权限。",

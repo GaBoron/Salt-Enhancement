@@ -10,6 +10,7 @@ import com.xuncorp.spw.workshop.api.config.ConfigHelper
 import com.xuncorp.spw.workshop.api.config.ConfigManager
 import dev.gaboron.enhancement.audio.AudioFormats
 import dev.gaboron.enhancement.audio.AudioImport
+import dev.gaboron.enhancement.library.StartupLibraryRefresh
 import dev.gaboron.enhancement.player.AutoCenterCover
 import dev.gaboron.enhancement.player.LyricsCopyMenu
 import dev.gaboron.enhancement.player.PlaybackPositionMemory
@@ -34,6 +35,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     private val smtc = SmtcFix(context)
     private val autoCenterCover = AutoCenterCover(::warn)
     private val shortcuts = ExtraShortcuts(::warn)
+    private val libraryRefresh = StartupLibraryRefresh(::warn)
     private val listener = Consumer<ConfigHelper> { if (it.reload()) applySettings(it) }
 
     @Synchronized
@@ -54,6 +56,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     private fun applySettings(config: ConfigHelper, starting: Boolean = false) {
         val manager = settings ?: return
         shortcuts.configure(config.get("extra_shortcuts", false), starting)
+        libraryRefresh.configure(config.get("refresh_library_on_startup", false), starting)
         configurePositionMemory(manager, config.get("remember_playback_position", false), starting)
         smtc.configure(config.get("smtc_identity", false))
         autoCenterCover.configure(config.get("center_cover_without_lyrics", false))
@@ -240,6 +243,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         try {
             manager?.removeConfigChangeListener(listener)
         } finally {
+            libraryRefresh.close()
             positionMemory?.close()
             positionMemory = null
             autoCenterCover.close()
