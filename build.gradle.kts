@@ -59,6 +59,7 @@ fun hostCheck(name: String, entry: String, purpose: String) = tasks.register<Jav
 
 val checkSidebar = hostCheck("checkSidebar", "sidebar.SidebarChecksKt", "Check sidebar bindings and rendering")
 val checkSmtc = hostCheck("checkSmtc", "smtc.RestartChecksKt", "Check SaltUI confirmation and restart bindings")
+hostCheck("checkAudio", "audio.AudioChecksKt", "Check audio hooks and decode generated samples with SPW and FFmpeg")
 hostCheck("identityCheck", "smtc.IdentityChecksKt", "Exercise temporary Windows shortcuts and a unique HKCU test ID")
 
 tasks.test {
