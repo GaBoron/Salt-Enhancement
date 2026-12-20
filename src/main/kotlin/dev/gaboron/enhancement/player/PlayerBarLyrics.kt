@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.merge
 
-internal data class BarLyric(val text: String, val subtitle: String)
+internal data class BarLyric(val trackId: String, val text: String, val subtitle: String)
 
 // Scope the subscriptions to the collapsed labels. A host binding failure must
 // leave SPW's original text in place instead of interrupting the composition.
@@ -35,7 +35,7 @@ internal fun currentBarLyric(documents: () -> StateFlow<*>): BarLyric? = produce
             value = if (text == null) null else {
                 val subtitle = listOf(PlayerLyrics.title(item), PlayerLyrics.artist(item))
                     .filter(String::isNotBlank).joinToString(" - ")
-                BarLyric(text, subtitle)
+                BarLyric(PlayerLyrics.trackId(item), text, subtitle)
             }
         }
     } catch (cancelled: CancellationException) {

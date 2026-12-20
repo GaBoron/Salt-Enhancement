@@ -41,6 +41,8 @@ internal suspend fun checkPlayerBarLyrics(
     text: PlayerBarText,
     documents: MutableStateFlow<Any?>,
     expanded: (Boolean) -> Unit,
+    frame: () -> Labels,
+    checkExpandedLine: (shorten: () -> Unit) -> Unit,
     render: () -> Labels
 ) {
     val content = Class.forName("com.xuncorp.voxzen.service.PlaybackLyricsContent").constructors.single()
@@ -86,7 +88,18 @@ internal suspend fun checkPlayerBarLyrics(
     check(render() == firstDisplay) { "Lyric and title - artist were not both drawn" }
     check(PlayerLyrics.title(PlayerLyrics.media().value!!) == "歌名")
     active(second)
-    check(render() == secondDisplay)
+    val transition = List(20) { frame() }
+    check(transition.first() == firstDisplay && transition.last() == secondDisplay)
+    check(transition.all { it.artist == firstDisplay.artist && it.title.isNotEmpty() })
+    check(transition.map { it.title }.distinct().size >= 8) { "Lyric changed without a smooth transition" }
+    active(first)
+    repeat(4) { frame() }
+    active(second)
+    repeat(3) { frame() }
+    active(first)
+    check(render() == firstDisplay) { "Rapid seeking left the wrong lyric visible" }
+    active(second)
+    repeat(5) { frame() }
     expanded(true)
     check(render() == player) { "Expanded player differed from the original" }
     check(documents.subscriptionCount.value == 0)
@@ -106,9 +119,25 @@ internal suspend fun checkPlayerBarLyrics(
     check(render() == newSong) { "Stale line shown on another song" }
     active(second)
     check(render() == newDisplay)
+    val longLine = row(4000, "长短句之间平滑切换，较长的歌词仍然可以完整滚动")
+    publish("new", second, longLine)
     text.mode = PlayerBarTextMode.Marquee
     check(render() == newDisplay)
+    active(longLine)
+    val longDisplay = render()
+    check(render().title != longDisplay.title) { "Long lyric did not scroll" }
+    active(second)
+    val returning = List(20) { frame() }
+    // A marquee uses a mutable child layer. Replaying that layer after changing
+    // its text would show two copies of the short line on the first frame.
+    check(returning.first().title.size > newDisplay.title.size * 2) { "Outgoing marquee was lost or clipped" }
+    check(returning.all { it.title.isNotEmpty() && it.artist == newDisplay.artist })
+    check(returning.last() == newDisplay)
     text.mode = PlayerBarTextMode.Expand
+    check(render() == newDisplay)
+    active(longLine)
+    render()
+    checkExpandedLine { active(second) }
     check(render() == newDisplay)
     text.showLyrics = false
     check(render() == newSong)

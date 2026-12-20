@@ -90,7 +90,23 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
         }
     }
     try {
-        checkPlayerBarLyrics(text, documents, { currentSheet = if (it) expandedSheet else sheet }) {
+        checkPlayerBarLyrics(
+            text, documents,
+            expanded = { currentSheet = if (it) expandedSheet else sheet },
+            frame = { frame() },
+            checkExpandedLine = { shorten ->
+                alpha = 0f
+                repeat(15) { advance(32) }
+                val wide = frame(expanded = true)
+                check(wide.title.maxOf { it % width } > 350 * scale)
+                shorten()
+                check(frame(expanded = true) == wide)
+                repeat(4) { frame(expanded = true) }
+                // Any outgoing text over the controls would fail frame's bounds check.
+                alpha = 1f
+                repeat(12) { frame() }
+            }
+        ) {
             repeat(12) { advance(100) }
             frame()
         }

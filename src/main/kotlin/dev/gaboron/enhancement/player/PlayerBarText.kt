@@ -13,6 +13,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.LayoutInfo
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -77,8 +78,12 @@ internal class PlayerBarText(
                 else expansion.progress.snapTo(0f)
             }
         }
-        val labels = remember(current, expansion) {
-            TrackLabels(nodes, scope, expansion, current == PlayerBarTextMode.Marquee)
+        val motion = if (showLyrics) {
+            val layer = rememberGraphicsLayer()
+            remember(current, expansion, layer) { BarLyricMotion(scope, layer) }
+        } else null
+        val labels = remember(current, expansion, motion) {
+            TrackLabels(nodes, scope, expansion, current == PlayerBarTextMode.Marquee, motion)
         }
         val lyric = if (showLyrics && labels.collapsed) currentBarLyric(documents) else null
         // The native menu and the optional right-gap replacement both end in the bar's Row.
@@ -103,7 +108,8 @@ private class TrackLabels(
     private val nodes: PlayerBarNodes,
     scope: CoroutineScope,
     private val expansion: TextExpansion?,
-    private val marquee: Boolean
+    private val marquee: Boolean,
+    private val motion: BarLyricMotion?
 ) {
     private val watch = WatchReplacement {
         scope.launch {
@@ -124,10 +130,15 @@ private class TrackLabels(
         marquee -> watch.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1200, repeatDelayMillis = 1200)
         else -> watch
     }
-    private val titleDisplay = display(title)
+    private val titleDisplay = if (motion == null) display(title) else {
+        motion.wrap(display(title)) {
+            if (expansion?.hidden == true) expansion.available else column.width
+        }
+    }
     private val artistDisplay = display(artist)
 
     fun attach(current: BarLyric? = lyric): Unit = with(nodes) {
+        if (current != lyric) motion?.change(lyric, current)
         lyric = current
         val bar = row?.takeIf { it.isAttached } ?: return
         val cover = bar.childrenInfo.firstOrNull() ?: return
@@ -161,6 +172,7 @@ private class TrackLabels(
     }
 
     fun close() {
+        motion?.clear()
         row = null
         column.restore()
         title.restore()
@@ -243,6 +255,7 @@ private class Decoration(private val nodes: PlayerBarNodes) {
     private var original: Modifier = Modifier
     private var applied: Modifier = Modifier
     private val substitution = BarTextSubstitution()
+    val width get() = target?.width ?: 0
 
     fun owns(node: LayoutInfo) = target === node && with(nodes) { node.modifier === applied }
 
