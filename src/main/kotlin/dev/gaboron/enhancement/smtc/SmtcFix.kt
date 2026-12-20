@@ -12,22 +12,26 @@ import org.pf4j.PluginStateListener
 /** A normal SPW shutdown keeps the identity. A switch-off, disable or delete restores the original. */
 internal class SmtcFix(
     private val context: PluginContext,
+    private val showNotice: () -> AutoCloseable = { RestartPrompt().apply { show() } },
     private val install: () -> ShellIdentityRegistration = { ShellIdentityRegistration.install() }
 ) : PluginStateListener {
     private val log = System.getLogger(javaClass.name)
     private var manager: PluginManager? = null
-    private var requested = false
+    // null means we haven't read this instance's saved configuration yet.
+    private var requested: Boolean? = null
     private var registration: ShellIdentityRegistration? = null
-    private var prompt: RestartPrompt? = null
+    private var prompt: AutoCloseable? = null
 
     @Synchronized
     fun configure(enabled: Boolean) {
         if (requested == enabled) return
-        requested = enabled
         if (!enabled) {
             revoke()
+            requested = false
             return
         }
+        val switchedOn = requested == false
+        requested = true
         if (context.spwChannel != Channel.Steam || !System.getProperty("os.name").startsWith("Windows")) {
             warn("SMTC 修复仅适用于 Windows 上的 Steam 版椒盐。")
             return
@@ -45,12 +49,12 @@ internal class SmtcFix(
             return failed(error)
         }
         registration = identity
-        if (identity.changedThisRun) {
-            prompt = RestartPrompt().also {
-                runCatching { it.show() }.onFailure { error ->
-                    log.log(System.Logger.Level.WARNING, "无法显示 SMTC 重启提示", error)
-                    warn("SMTC 修复已完成，请手动重启椒盐。")
-                }
+        // Older versions may already have reverted the repair during update. Reapply it silently.
+        if (switchedOn && identity.changedThisRun) {
+            prompt = runCatching(showNotice).getOrElse { error ->
+                log.log(System.Logger.Level.WARNING, "无法显示 SMTC 重启提示", error)
+                warn("SMTC 修复已完成，请手动重启椒盐。")
+                null
             }
         }
     }
@@ -79,17 +83,20 @@ internal class SmtcFix(
     }
 
     @Synchronized
-    fun stop() {
-        requested = false
+    fun stop(updating: Boolean) {
+        requested = null
         dismiss()
         runCatching { registration?.close() }.onFailure {
             log.log(System.Logger.Level.WARNING, "无法释放 SMTC 修复锁", it)
         }
+        // After update() SPW sends DISABLED to the outgoing instance before loading its replacement.
+        // Release this instance's right to restore the shared journal during that handover.
+        if (updating) registration = null
     }
 
     @Synchronized
     fun revoke() {
-        requested = false
+        requested = null
         dismiss()
         val identity = registration ?: return
         runCatching { identity.revoke() }

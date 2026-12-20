@@ -11,7 +11,9 @@ import org.pf4j.PluginWrapper
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** A healthy startup must still be able to undo a URL conversion after PF4J closes the loader. */
+private enum class Removal { Disable, Delete, Update, UpgradeFromLegacy }
+
+/** A plugin update includes a temporary disable. Only real removal should undo the URL conversion. */
 internal fun checkPluginRemoval(root: Path, host: HostApplication) {
     val programs = Files.createDirectory(root.resolve("plugin-test"))
     val state = root.resolve("plugin-state")
@@ -24,9 +26,13 @@ internal fun checkPluginRemoval(root: Path, host: HostApplication) {
             firePluginStateEvent(PluginStateEvent(this, plugin, PluginState.STOPPED))
         }
     }
-    for (disable in listOf(true, false)) {
+    for (reason in Removal.entries) {
         Files.writeString(url, original)
-        ShellIdentityRegistration.install(host, state, listOf(programs)).close()
+        if (reason != Removal.UpgradeFromLegacy) {
+            ShellIdentityRegistration.install(host, state, listOf(programs)).close()
+        }
+        val journal = state.resolve("identity.properties")
+        val applied = if (reason == Removal.Update) Files.readAllBytes(journal) else null
         val loader = object : PluginClassLoader(plugins, descriptor, SmtcFix::class.java.classLoader) {
             override fun loadClass(name: String): Class<*> {
                 // Never fall back to the parent test JVM for unloaded plugin classes.
@@ -38,30 +44,55 @@ internal fun checkPluginRemoval(root: Path, host: HostApplication) {
             it.addURL(SmtcFix::class.java.protectionDomain.codeSource.location)
             it.addURL(PluginFixture::class.java.protectionDomain.codeSource.location)
             val fixture = it.loadClass(PluginFixture::class.java.name).getConstructor().newInstance()
-            fixture.javaClass.getMethod("resume", Path::class.java, Path::class.java, Path::class.java, String::class.java)
-                .invoke(fixture, programs, state, host.executable, host.appId) as Runnable
+            fixture.javaClass.getMethod(
+                "resume", Path::class.java, Path::class.java, Path::class.java, String::class.java, String::class.java
+            ).invoke(fixture, programs, state, host.executable, host.appId, reason.name) as Runnable
         }
         check(Files.notExists(url))
-        if (disable) plugins.disable(PluginWrapper(plugins, descriptor, root, loader)) else revoke.run()
+        if (reason == Removal.Delete) revoke.run() else plugins.disable(PluginWrapper(plugins, descriptor, root, loader))
+        if (applied != null) {
+            check(Files.notExists(url) && applied.contentEquals(Files.readAllBytes(journal))) {
+                "An update must keep the original backup and the active shortcut"
+            }
+            ShellIdentityRegistration.install(host, state, listOf(programs)).use {
+                check(!it.changedThisRun)
+                it.revoke()
+            }
+        }
         check(Files.readString(url) == original && Files.notExists(programs.resolve("Original.lnk")))
     }
-    println("Disabled and deleted a resumed repair after PF4J loader close")
+    println("PF4J disable/delete restore the original and updates preserve the active repair")
 }
 
 internal class PluginFixture {
-    fun resume(programs: Path, state: Path, exe: Path, id: String): Runnable {
+    fun resume(programs: Path, state: Path, exe: Path, id: String, scenario: String): Runnable {
+        val reason = Removal.valueOf(scenario)
         val context = PluginContext("test.smtc", "1", ".", "1.20.0", Channel.Steam)
         var installs = 0
-        val feature = SmtcFix(context) {
+        var notices = 0
+        var dismissed = 0
+        val feature = SmtcFix(context, showNotice = {
+            notices++
+            AutoCloseable { dismissed++ }
+        }) {
             installs++
             ShellIdentityRegistration.install(HostApplication(exe, exe, id), state, listOf(programs))
         }
-        feature.configure(false)
-        check(installs == 0)
         feature.configure(true)
         feature.configure(true)
-        check(installs == 1)
-        feature.stop()
+        check(installs == 1 && notices == 0) { "Loading a saved setting must be silent even after a legacy rollback" }
+        if (reason == Removal.UpgradeFromLegacy) {
+            feature.configure(false)
+            feature.configure(false)
+            check(installs == 1 && Files.exists(programs.resolve("Original.url")))
+            feature.configure(true)
+            feature.configure(true)
+            check(installs == 2 && notices == 1) { "Only a user switch-on should show the notice" }
+        }
+        feature.stop(updating = reason == Removal.Update)
+        check(dismissed == notices)
+        // PF4J can still stop this instance during the following disable.
+        if (reason == Removal.Update) feature.stop(updating = false)
         return Runnable { feature.revoke() }
     }
 }

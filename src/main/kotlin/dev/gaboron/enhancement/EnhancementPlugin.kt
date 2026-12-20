@@ -104,20 +104,22 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         previous?.close()
     }
 
+    override fun stop() = shutdown(updating = false)
+    override fun update() = shutdown(updating = true)
+
     @Synchronized
-    override fun stop() {
-        val manager = settings ?: return
+    private fun shutdown(updating: Boolean) {
+        val manager = settings
         settings = null
         try {
-            manager.removeConfigChangeListener(listener)
+            manager?.removeConfigChangeListener(listener)
         } finally {
+            smtc.stop(updating)
             removeAudio()
-            smtc.stop()
             removeSidebar()
         }
     }
 
-    override fun update() = stop()
     override fun delete() {
         try {
             stop()
