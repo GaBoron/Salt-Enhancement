@@ -10,13 +10,13 @@ internal class SidebarEnhancements(private val registrar: HookRegistrar) : AutoC
     private var compact: CompactSidebar? = null
     private var icons: SidebarIcons? = null
 
-    fun configure(pin: Boolean, lineIcons: Boolean) {
+    fun configure(pin: Boolean, lineIcons: Boolean, starting: Boolean) {
         if (!lineIcons) removeIcons()
-        if (!pin) removeCompact()
+        if (!pin || compact?.isClosed == true) removeCompact()
         if (pin == (compact != null) && lineIcons == (icons != null)) return
         val ui = DesktopUi(WorkshopApi::class.java)
         if (pin && compact == null) {
-            compact = CompactSidebar(SidebarBindings.resolve(ui)).also { it.install(registrar, ui.sidebarProvider()) }
+            compact = CompactSidebar(SidebarBindings.resolve(ui)).also { it.install(registrar, starting) }
         }
         if (lineIcons && icons == null) {
             icons = SidebarIcons(ui.iconSpacer()).also { it.install(registrar) }

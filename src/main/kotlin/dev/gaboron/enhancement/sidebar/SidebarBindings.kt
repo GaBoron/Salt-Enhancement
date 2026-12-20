@@ -15,6 +15,8 @@ import java.lang.reflect.Method
 internal class SidebarBindings private constructor(
     val surface: Site,
     val content: Site,
+    val background: Site,
+    val provider: Site,
     val sidebar: Method,
     val titleHeight: Dp,
     val miniPlayer: ProvidableCompositionLocal<Any>,
@@ -87,6 +89,8 @@ internal class SidebarBindings private constructor(
             SidebarBindings(
                 Site(surfaceMethod, window.owner().replace('/', '.')),
                 Site(contentMethod, surfaceMethod.declaringClass.name),
+                Site(marked("NavigationBackground").target(), scaffold.owner().replace('/', '.')),
+                sidebarProvider(),
                 sidebarMethod, titleHeight.dp,
                 miniPlayer.invoke(null) as ProvidableCompositionLocal<Any>, bottomInset,
                 locals[0].target().invoke(null) as ProvidableCompositionLocal<Any>,
@@ -100,7 +104,7 @@ internal class SidebarBindings private constructor(
     }
 }
 
-internal fun DesktopUi.sidebarProvider(): Site {
+private fun DesktopUi.sidebarProvider(): Site {
     val sidebar = marked("sidebar.Sidebar")
     val provider = sidebar.calls().single {
         it.owner().asInternalName() == "androidx/compose/runtime/CompositionLocalKt" &&

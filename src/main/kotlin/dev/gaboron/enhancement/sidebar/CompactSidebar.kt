@@ -19,7 +19,9 @@ internal class CompactSidebar(private val host: SidebarBindings) : AutoCloseable
     private enum class Phase { Pending, Installed, Closed }
 
     private val handles = mutableListOf<AutoCloseable>()
+    private var startupObserver: AutoCloseable? = null
     private var phase by mutableStateOf(Phase.Pending)
+    val isClosed get() = phase == Phase.Closed
 
     private fun HookRegistrar.replace(site: Site, body: @Composable (UiHookCall) -> Unit) {
         handles += replaceComposable(
@@ -28,21 +30,42 @@ internal class CompactSidebar(private val host: SidebarBindings) : AutoCloseable
     }
 
     @Synchronized
-    fun install(registrar: HookRegistrar, provider: Site) {
-        // SPW closes EnableMod only after start() returns. Replacing either parent
-        // of AppNavigation earlier disposes the sheet handling that confirmation.
-        registrar.replace(provider) {
+    fun install(registrar: HookRegistrar, starting: Boolean) {
+        if (!starting) {
+            installLayout(registrar)
+            return
+        }
+
+        // SPW calls start() inside the enable sheet. The desktop background is a sibling
+        // of the navigation content and renders even when the sidebar is hidden.
+        val site = host.background
+        startupObserver = registrar.afterComposable(
+            site.method.declaringClass.name, site.method.name, site.caller, site.parameters, 50
+        ) {
             if (phase == Phase.Pending && !host.isEnablingPlugin()) {
-                LaunchedEffect(this) { installLayout(registrar) }
+                LaunchedEffect(this) { finishStartup(registrar) }
             }
-            SidebarPane(it.arguments)
         }
     }
 
     @Synchronized
-    private fun installLayout(registrar: HookRegistrar) {
+    private fun finishStartup(registrar: HookRegistrar) {
         if (phase != Phase.Pending) return
         try {
+            installLayout(registrar)
+        } catch (failure: Throwable) {
+            if (failure !is Exception && failure !is LinkageError) throw failure
+            System.getLogger(javaClass.name).log(System.Logger.Level.WARNING, "无法启用紧凑侧栏", failure)
+            WorkshopApi.ui.toast(
+                "无法启用紧凑侧栏，请检查插件与当前 SPW 版本是否兼容。",
+                WorkshopApi.Ui.ToastType.Warning
+            )
+        }
+    }
+
+    private fun installLayout(registrar: HookRegistrar) {
+        try {
+            registrar.replace(host.provider) { SidebarPane(it.arguments) }
             registrar.replace(host.content) { Content(it.arguments) }
             registrar.replace(host.surface) { call ->
                 Pane {
@@ -51,14 +74,11 @@ internal class CompactSidebar(private val host: SidebarBindings) : AutoCloseable
                 }
             }
             phase = Phase.Installed
+            startupObserver?.close()
+            startupObserver = null
         } catch (failure: Throwable) {
             runCatching(::close).onFailure(failure::addSuppressed)
-            if (failure !is Exception && failure !is LinkageError) throw failure
-            System.getLogger(javaClass.name).log(System.Logger.Level.WARNING, "无法启用紧凑侧栏", failure)
-            WorkshopApi.ui.toast(
-                "无法启用紧凑侧栏，请检查插件与当前 SPW 版本是否兼容。",
-                WorkshopApi.Ui.ToastType.Warning
-            )
+            throw failure
         }
     }
 
@@ -125,6 +145,8 @@ internal class CompactSidebar(private val host: SidebarBindings) : AutoCloseable
     @Synchronized
     override fun close() {
         phase = Phase.Closed
+        startupObserver?.let(handles::add)
+        startupObserver = null
         var failure: Throwable? = null
         for (handle in handles.asReversed()) {
             try {

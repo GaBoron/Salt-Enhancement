@@ -69,7 +69,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         configureAudio(formats)
         configurePlayerBar(rightGap)
         configureLyricsCopy(copyFormats)
-        configureSidebar(compact, lineIcons)
+        configureSidebar(compact, lineIcons, starting)
     }
 
     private fun configureAudio(formats: AudioFormats) {
@@ -147,14 +147,14 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         keepAwake = null
     }
 
-    private fun configureSidebar(compact: Boolean, lineIcons: Boolean) {
+    private fun configureSidebar(compact: Boolean, lineIcons: Boolean, starting: Boolean) {
         if (!compact && !lineIcons) {
             removeSidebar()
             return
         }
         try {
             val current = sidebar ?: SidebarEnhancements(WorkshopApi.hookRegistrar).also { sidebar = it }
-            current.configure(compact, lineIcons)
+            current.configure(compact, lineIcons, starting)
         } catch (failure: Exception) {
             reportUnavailable("侧栏增强", failure)
         } catch (failure: LinkageError) {

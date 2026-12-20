@@ -34,10 +34,9 @@ fun main() {
     val ui = DesktopUi(WorkshopApi::class.java)
     val host = SidebarBindings.resolve(ui)
     println("SPW pane width: ${host.expandedWidth}")
-    val provider = ui.sidebarProvider()
     val spacer = ui.iconSpacer()
-    checkWorkshopSites(host.surface, host.content, provider, after = listOf(spacer))
-    checkSidebarActivation(host, provider)
+    checkWorkshopSites(host.surface, host.content, host.provider, after = listOf(host.background, spacer))
+    checkSidebarActivation(host, spacer)
     val loader = SidebarHook.load(ui, spacer)
     for (density in listOf(1f, 1.25f, 1.5f, 2f)) {
         renderLineIcons(ui, loader, density)
