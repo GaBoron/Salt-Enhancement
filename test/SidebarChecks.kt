@@ -41,6 +41,7 @@ fun main() {
     for (density in listOf(1f, 1.25f, 1.5f, 2f)) {
         renderLineIcons(ui, loader, density)
         renderRows(host, ui, loader, density)
+        renderCompactPlaylistFallback(host, ui, loader, density)
     }
 }
 
@@ -52,7 +53,7 @@ private fun renderLineIcons(ui: DesktopUi, loader: ClassLoader, density: Float) 
     val local = layout.declaredMethods.single {
         it.parameterCount == 0 && it.returnType == ProvidableCompositionLocal::class.java
     }.invoke(null) as ProvidableCompositionLocal<Any>
-    val icons = SidebarIcons(ui.iconSpacer())
+    val icons = SidebarIcons(SidebarRowNodes())
     val row = with(ui) { marked("sidebar.SidebarItemLayout").target().inLoader(loader) }
     var inserted by mutableStateOf(false)
     var detail by mutableStateOf(false)
@@ -123,7 +124,7 @@ private fun renderLineIcons(ui: DesktopUi, loader: ClassLoader, density: Float) 
 @Suppress("UNCHECKED_CAST")
 private fun renderRows(host: SidebarBindings, ui: DesktopUi, loader: ClassLoader, density: Float) {
     val sidebar = CompactSidebar(host)
-    val icons = SidebarIcons(ui.iconSpacer())
+    val icons = SidebarIcons(SidebarRowNodes())
     val styleFactory = with(ui) { marked("sidebar.sidebarItemStyle").target().inLoader(loader) }
     val caption = with(ui) { marked("titlebar.SidebarCaptionButton").target() }
     val layout = styleFactory.declaringClass
@@ -263,6 +264,7 @@ private fun renderRows(host: SidebarBindings, ui: DesktopUi, loader: ClassLoader
         scene.sendPointerEvent(PointerEventType.Release, point, buttons = PointerButtons(), button = PointerButton.Primary)
     }
     try {
+        SidebarHook.compact = sidebar
         repeat(3) { frame() }
         check(visible == 48f && abs(iconCenter.x - 24f) < 1 && labelWidth(label) == 0)
         check(abs(playlistCenter.x - 24f) < 1 && labelWidth(playlistLabel) == 0)
@@ -318,7 +320,117 @@ private fun renderRows(host: SidebarBindings, ui: DesktopUi, loader: ClassLoader
         check(overlayWidth == -1f)
         println("Pinned sidebar, Track / Album navigation, playlist and caption hover passed at density $density")
     } finally {
+        SidebarHook.compact = null
         SidebarHook.icons = null
+        scene.close()
+    }
+}
+
+// Even if the native style still carries a non-zero font size (as in multi-line CJK playlist
+// rows when style replacement did not apply), the compact rail must keep playlist labels
+// unplaced and preserve the compact 36 dp inner row height.
+@Suppress("UNCHECKED_CAST")
+private fun renderCompactPlaylistFallback(host: SidebarBindings, ui: DesktopUi, loader: ClassLoader, density: Float) {
+    val sidebar = CompactSidebar(host)
+    val styleFactory = with(ui) { marked("sidebar.sidebarItemStyle").target().inLoader(loader) }
+    val layout = styleFactory.declaringClass
+    val styleLocal = layout.declaredMethods.single {
+        it.parameterCount == 0 && it.returnType == ProvidableCompositionLocal::class.java
+    }.invoke(null) as ProvidableCompositionLocal<Any>
+    val row = layout.declaredMethods.single { it.parameterCount == 11 && it.returnType == Void.TYPE }
+    val styleFields = styleFactory.returnType.declaredFields.filterNot { java.lang.reflect.Modifier.isStatic(it.modifiers) }
+    val playlistMetrics = layout.declaredMethods.single {
+        it.parameterTypes.toList() == styleFields.take(2).map { field -> field.type }
+    }
+    val platform = styleFactory.returnType.declaredMethods.single { it.returnType.isEnum && it.parameterCount == 0 }
+    val dimensions = styleFactory.returnType.declaredMethods.single { it.returnType == playlistMetrics.returnType && it.parameterCount == 0 }
+    val navigation = host.expandedGetter.declaringClass
+    val expanded = mutableStateOf(false)
+    val titles = listOf("原神 原声音乐集", "丝之歌", "许嵩 精选歌单")
+    val rowHeights = mutableMapOf<String, Float>()
+    val scene = ImageComposeScene((240 * density).roundToInt(), (240 * density).roundToInt(), Density(density)) {
+        val nav = remember(expanded.value) {
+            navigation.constructors.single { it.parameterCount == 2 }.newInstance(expanded.value, { v: Boolean -> expanded.value = v })
+        }
+        CompositionLocalProvider(host.navigation provides nav) {
+            Box(Modifier.fillMaxSize().background(Color(0xFF384E69)).clipToBounds()) {
+                sidebar.Pane {
+                    val style = styleFactory.invoke(null, currentComposer)
+                    // Intentionally provide the unmodified 13 sp style to simulate style bypass.
+                    sidebar.PinnedNavigation(page = {}) {
+                        CompositionLocalProvider(styleLocal provides style) {
+                            LazyColumn(Modifier.fillMaxSize()) {
+                                items(titles.size, key = { titles[it] }) { index ->
+                                    val title = titles[index]
+                                    val currentStyle = styleLocal.current
+                                    val metrics = playlistMetrics.invoke(null, platform.invoke(currentStyle), dimensions.invoke(currentStyle))
+                                    val cover: @Composable BoxScope.() -> Unit = { Box(Modifier.size(28.dp).background(Color.Blue)) }
+                                    val modifier = Modifier.onGloballyPositioned { rowHeights[title] = it.size.height / density }
+                                    row.invoke(null, title, false, null, false, modifier, null, metrics, cover, currentComposer, 0, 4)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    var time = 0L
+    fun frame() {
+        scene.render(time).close()
+        time += 16_000_000L
+    }
+    fun leakedPixels(): Int {
+        scene.render(time).use { image ->
+            time += 16_000_000L
+            Bitmap.makeFromImage(image).use { pixels ->
+                val bg = pixels.getColor(2, (55 * density).roundToInt())
+                var count = 0
+                val y0 = (host.titleHeight.value * density).roundToInt()
+                val x0 = (39 * density).roundToInt()
+                val x1 = (48 * density).roundToInt()
+                for (y in y0 until image.height) {
+                    for (x in x0 until x1) {
+                        val c = pixels.getColor(x, y)
+                        val diff = abs(((c shr 16) and 255) - ((bg shr 16) and 255)) +
+                            abs(((c shr 8) and 255) - ((bg shr 8) and 255)) +
+                            abs((c and 255) - (bg and 255))
+                        if (diff > 30) count++
+                    }
+                }
+                return count
+            }
+        }
+    }
+    fun labelWidth(text: String) = scene.semanticsOwners.single().getAllSemanticsNodes(mergingEnabled = false)
+        .single { it.config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text == text }.size.width
+    try {
+        repeat(3) { frame() }
+        check(leakedPixels() > 0) { "Expected unmodified multi-line playlist text to leak at density $density" }
+        check(titles.all { rowHeights.getValue(it) > 36f }) {
+            "Expected unmodified multi-line playlist rows to grow past 36 dp at density $density, got $rowHeights"
+        }
+        SidebarHook.compact = sidebar
+        repeat(3) { frame() }
+        check(leakedPixels() == 0) { "Compact playlist label still leaked at density $density" }
+        check(titles.all { abs(rowHeights.getValue(it) - 36f) < 1f }) {
+            "Expected 36 dp compact playlist inner rows at density $density, got $rowHeights"
+        }
+        check(titles.all { labelWidth(it) == 0 }) { "Expected zero-width labels while collapsed at density $density" }
+        expanded.value = true
+        repeat(30) { frame() }
+        check(titles.all { labelWidth(it) > 0 }) { "Expanding did not restore playlist labels at density $density" }
+        expanded.value = false
+        repeat(30) { frame() }
+        check(leakedPixels() == 0 && titles.all { abs(rowHeights.getValue(it) - 36f) < 1f }) {
+            "Re-collapsing leaked playlist labels or expanded row height at density $density: $rowHeights"
+        }
+        sidebar.close()
+        repeat(3) { frame() }
+        check(leakedPixels() > 0) { "Closing CompactSidebar did not restore playlist label layout at density $density" }
+        println("Compact playlist fallback passed at density $density")
+    } finally {
+        SidebarHook.compact = null
         scene.close()
     }
 }

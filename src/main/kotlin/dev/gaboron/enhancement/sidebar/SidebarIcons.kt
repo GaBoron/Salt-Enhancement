@@ -11,7 +11,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.moriafly.salt.ui.SaltTheme
-import com.xuncorp.spw.workshop.api.hook.HookRegistrar
 import dev.gaboron.enhancement.ui.DesktopUi
 import dev.gaboron.enhancement.ui.Site
 
@@ -24,18 +23,8 @@ internal fun DesktopUi.iconSpacer(): Site {
     return Site(spacer, layout.owner().replace('/', '.'))
 }
 
-internal class SidebarIcons(private val spacer: Site) : AutoCloseable {
-    private val nodes = IconNodes()
-    private var handle: AutoCloseable? = null
+internal class SidebarIcons(private val nodes: SidebarRowNodes) : AutoCloseable {
     private var active by mutableStateOf(true)
-
-    fun install(registrar: HookRegistrar) {
-        // The spacer follows the icon in SidebarItemLayout, including rows created
-        // reflectively by plugins. Workshop does not propagate method return edits.
-        handle = registrar.afterComposable(
-            spacer.method.declaringClass.name, spacer.method.name, spacer.caller, spacer.parameters, 50
-        ) { DecorateIcon() }
-    }
 
     @Composable
     fun DecorateIcon() {
@@ -57,12 +46,10 @@ internal class SidebarIcons(private val spacer: Site) : AutoCloseable {
 
     override fun close() {
         active = false
-        handle?.close()
-        handle = null
     }
 }
 
-private class IconNodes {
+internal class SidebarRowNodes {
     private val node = Modifier::class.java.classLoader.loadClass("androidx.compose.ui.node.LayoutNode")
     private val children = node.getMethod("getChildrenInfo")
     private val attached = node.getMethod("isAttached")
@@ -81,6 +68,13 @@ private class IconNodes {
         return (children.invoke(row) as List<*>).firstOrNull()?.takeIf { available(it) }
     }
 
+    // SidebarItemLayout places icon, spacer and label inside one Row.
+    fun label(row: Any): Any? {
+        if (!node.isInstance(row) || !available(row)) return null
+        val items = children.invoke(row) as List<*>
+        return items.getOrNull(2)?.takeIf { available(it) }
+    }
+
     fun available(item: Any) = attached.invoke(item) == true && deactivated.invoke(item) == false
     fun modifier(item: Any) = read.invoke(item) as Modifier
     fun set(item: Any, modifier: Modifier) {
@@ -88,7 +82,7 @@ private class IconNodes {
     }
 }
 
-private class IconLayer(private val nodes: IconNodes) {
+private class IconLayer(private val nodes: SidebarRowNodes) {
     private class Applied(val target: Any, val original: Modifier, val decorated: Modifier, val effect: RenderEffect)
 
     var row: Any? = null

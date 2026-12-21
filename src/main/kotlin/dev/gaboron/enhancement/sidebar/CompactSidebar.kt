@@ -1,4 +1,4 @@
-@file:OptIn(com.xuncorp.spw.workshop.api.UnstableSpwWorkshopApi::class)
+@file:OptIn(com.xuncorp.spw.workshop.api.UnstableSpwWorkshopApi::class, androidx.compose.runtime.InternalComposeApi::class)
 
 package dev.gaboron.enhancement.sidebar
 
@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.xuncorp.spw.workshop.api.WorkshopApi
@@ -15,13 +17,17 @@ import com.xuncorp.spw.workshop.api.hook.HookRegistrar
 import com.xuncorp.spw.workshop.api.hook.UiHookCall
 import dev.gaboron.enhancement.ui.Site
 
-internal class CompactSidebar(private val host: SidebarBindings) : AutoCloseable {
+internal class CompactSidebar(
+    private val host: SidebarBindings,
+    private val onInstalled: () -> Unit = {}
+) : AutoCloseable {
     private enum class Phase { Pending, Installed, Closed }
 
     private val handles = mutableListOf<AutoCloseable>()
     private var startupObserver: AutoCloseable? = null
     private var phase by mutableStateOf(Phase.Pending)
     val isClosed get() = phase == Phase.Closed
+    val isInstalled get() = phase == Phase.Installed
 
     private fun HookRegistrar.replace(site: Site, body: @Composable (UiHookCall) -> Unit) {
         handles += replaceComposable(
@@ -73,6 +79,7 @@ internal class CompactSidebar(private val host: SidebarBindings) : AutoCloseable
                     host.surface.method.invoke(null, args[0], args[1], args[2], currentComposer, 0)
                 }
             }
+            onInstalled()
             phase = Phase.Installed
             startupObserver?.close()
             startupObserver = null
@@ -142,6 +149,15 @@ internal class CompactSidebar(private val host: SidebarBindings) : AutoCloseable
         }
     }
 
+    @Composable
+    internal fun DecorateLabel(nodes: SidebarRowNodes) {
+        val hidden = phase != Phase.Closed && LocalPane.current == PaneMode.Icons
+        val slot = remember { LabelSlot(nodes) }
+        currentComposer.apply<LabelSlot, Any>(slot) { it.row = this }
+        SideEffect { slot.update(hidden) }
+        DisposableEffect(slot) { onDispose { slot.restore() } }
+    }
+
     @Synchronized
     override fun close() {
         phase = Phase.Closed
@@ -159,9 +175,46 @@ internal class CompactSidebar(private val host: SidebarBindings) : AutoCloseable
         failure?.let { throw it }
     }
 
+    private class LabelSlot(private val nodes: SidebarRowNodes) {
+        private class Applied(val target: Any, val original: Modifier, val hidden: Modifier)
+
+        var row: Any? = null
+        private var applied: Applied? = null
+
+        fun update(hidden: Boolean) {
+            if (!hidden) {
+                restore()
+                return
+            }
+            val target = row?.let(nodes::label)
+            val current = applied
+            if (current != null && current.target === target && nodes.modifier(current.target) === current.hidden) return
+            restore()
+            if (target == null) return
+            val original = nodes.modifier(target)
+            // Keep weight/parent data intact for Compose while collapsing and unplacing the text
+            // so even multi-line playlist labels cannot paint glyphs or expand compact row height.
+            val collapsed = HiddenTextLayout.then(original)
+            nodes.set(target, collapsed)
+            applied = Applied(target, original, collapsed)
+        }
+
+        fun restore() {
+            val previous = applied ?: return
+            applied = null
+            if (nodes.available(previous.target) && nodes.modifier(previous.target) === previous.hidden) {
+                nodes.set(previous.target, previous.original)
+            }
+        }
+    }
+
     private enum class PaneMode { Original, HiddenOverlay, Icons }
 
     private companion object {
-        val LocalPane = compositionLocalOf { PaneMode.Original }
+        val LocalPane = staticCompositionLocalOf { PaneMode.Original }
+        val HiddenTextLayout = Modifier.layout { measurable, _ ->
+            measurable.measure(Constraints.fixed(0, 0))
+            layout(0, 0) {}
+        }
     }
 }

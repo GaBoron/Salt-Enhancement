@@ -13,12 +13,15 @@ import java.lang.reflect.Method
 // Use Workshop's own transformed row in an isolated loader. Only the dispatch to the
 // running plugin manager is replaced, so these checks never register a live hook.
 internal object SidebarHook {
+    private val rowNodes = SidebarRowNodes()
+    var compact by mutableStateOf<CompactSidebar?>(null)
     var icons by mutableStateOf<SidebarIcons?>(null)
 
     @JvmStatic
     @Composable
     @Suppress("UNUSED_PARAMETER")
     fun RenderAfter(id: Int, receiver: Any?, args: Array<Any?>) {
+        compact?.DecorateLabel(rowNodes)
         icons?.DecorateIcon()
     }
 

@@ -18,6 +18,7 @@ import java.lang.invoke.MethodType
 
 internal fun checkSidebarActivation(host: SidebarBindings, spacer: Site) {
     val layout = setOf(host.provider, host.surface, host.content)
+    val layoutWithSpacer = layout + spacer
     fun registrar() = TestUiRegistrar(layout, setOf(host.background, spacer))
 
     // Toggling the preference should work with a collapsed sidebar and no composition.
@@ -33,7 +34,7 @@ internal fun checkSidebarActivation(host: SidebarBindings, spacer: Site) {
         for (lines in listOf(false, true)) {
             val iconHooks = if (lines) setOf(spacer) else emptySet()
             change(pin = true, lines = lines)
-            check(liveHooks.registered.keys == layout + iconHooks) {
+            check(liveHooks.registered.keys == layoutWithSpacer) {
                 "Changing the compact setting must install the layout without waiting for a sidebar frame"
             }
             val installed = liveHooks.registered.toMap()
@@ -43,7 +44,7 @@ internal fun checkSidebarActivation(host: SidebarBindings, spacer: Site) {
             check(liveHooks.registered.keys == iconHooks)
         }
         change(pin = true, lines = false)
-        check(liveHooks.registered.keys == layout)
+        check(liveHooks.registered.keys == layoutWithSpacer)
         plugin.stop()
         plugin.start()
         check(liveHooks.registered.keys == setOf(host.background))
@@ -88,7 +89,7 @@ internal fun checkSidebarActivation(host: SidebarBindings, spacer: Site) {
             if (cancel) {
                 check(hooks.registered.isEmpty()) { "Disabled sidebar installed late" }
             } else {
-                check(hooks.registered.keys == layout)
+                check(hooks.registered.keys == layoutWithSpacer)
                 val installed = hooks.registered.toMap()
                 open()
                 scene.render().close()
