@@ -30,6 +30,7 @@ import dev.gaboron.enhancement.smtc.SmtcFix
 import dev.gaboron.enhancement.smtc.SmtcLyrics
 import dev.gaboron.enhancement.updates.PluginUpdatePrompt
 import dev.gaboron.enhancement.windows.WindowsOpenWith
+import dev.gaboron.enhancement.windows.WindowsStartup
 import java.util.function.Consumer
 
 class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
@@ -47,6 +48,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     private var pluginUpdates: PluginUpdatePrompt? = null
     private val smtc = SmtcFix(context)
     private var smtcLyrics: SmtcLyrics? = null
+    private val startup = WindowsStartup(context)
     private val openWith = WindowsOpenWith(context)
     private val autoCenterCover = AutoCenterCover(::warn)
     private val shortcuts = ExtraShortcuts(::warn)
@@ -101,6 +103,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         configureSmtcLyrics(showSmtcLyrics && canHook)
         configurePluginUpdates(checkUpdates && canHook)
         if (canHook) configureAudio(formats) else removeAudio()
+        startup.configure(config.get("windows_startup", false), config.get("startup_skip_steam", false))
         val offerPlayer = config.get("windows_open_with", false)
         openWith.configure(if (offerPlayer) WindowsOpenWith.extensions(audio?.formats) else emptySet())
         if (!canHook) {
@@ -374,6 +377,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             removeLyricsCopy()
             removeKeepAwake()
             shortcuts.close()
+            startup.stop(updating)
             openWith.stop(updating)
             smtc.stop(updating)
             removeAudio()
@@ -389,6 +393,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         try {
             stop()
         } finally {
+            startup.revoke()
             openWith.revoke()
             smtc.revoke()
         }

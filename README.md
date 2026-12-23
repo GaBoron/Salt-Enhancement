@@ -37,4 +37,4 @@ Salt Enhancement 是 Salt Player for Windows（SPW）的增强插件。
 | [播放页](docs/features.md#播放页) | 无歌词时居中封面，复制多种歌词格式，前台播放页保持常亮 |
 | [创意工坊](docs/features.md#创意工坊) | 微软商店版检查插件更新 |
 | [命令行](docs/features.md#命令行) | 安装、更新或卸载 `spw`，用[命令和脚本](docs/cli.md)控制播放、搜索歌曲和读取歌词 |
-| [Windows 集成](docs/features.md#windows-集成) | 在 Windows 媒体卡片中显示歌词。Steam 版还支持「打开方式」「发送到」和 SMTC 应用名称与图标修复 |
+| [Windows 集成](docs/features.md#windows-集成) | 开机自启动、在 Windows 媒体卡片中显示歌词。Steam 版还支持自启动时绕过 Steam、「打开方式」「发送到」和 SMTC 应用名称与图标修复 |

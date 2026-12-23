@@ -38,16 +38,16 @@ internal class WindowsShellLink : AutoCloseable {
         bindAndSave(path, host)
     }
 
-    /** An argument-free executable shortcut lets the Shell append the entire drop in one launch. */
-    fun writeLauncher(path: Path, executable: Path) {
-        setPlayer(executable)
+    /** Send To leaves arguments empty so Explorer can append the entire drop in one launch. */
+    fun writeLauncher(path: Path, executable: Path, arguments: String = "") {
+        setPlayer(executable, arguments)
         save(path)
     }
 
-    private fun setPlayer(executable: Path) {
+    private fun setPlayer(executable: Path, arguments: String = "") {
         link.call(20, WString(executable.toString())) // SetPath
         link.call(9, WString(executable.parent.toString()))
-        link.call(11, WString(""))
+        link.call(11, WString(arguments))
         link.call(7, WString(PLAYER_NAME))
     }
 

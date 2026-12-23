@@ -208,6 +208,20 @@
       "preferences": [
         {
           "type": "switch",
+          "key": "windows_startup",
+          "title": "开机自启动",
+          "summary": "登录当前 Windows 账户后自动打开椒盐。Steam 版默认通过 Steam 启动。",
+          "default_value": false
+        },
+        {
+          "type": "switch",
+          "key": "startup_skip_steam",
+          "title": "自启动时绕过 Steam",
+          "summary": "仅在 Steam 版开启「开机自启动」后生效。直接运行椒盐，不主动启动 Steam。",
+          "default_value": false
+        },
+        {
+          "type": "switch",
           "key": "windows_open_with",
           "title": "在「打开方式」和「发送到」中添加 Salt Player",
           "summary": "仅限 Steam 版。单个音频用「打开方式」，多选后右键选「发送到 → Salt Player for Windows」。会导入曲目并替换播放队列，不更改默认播放器。",
