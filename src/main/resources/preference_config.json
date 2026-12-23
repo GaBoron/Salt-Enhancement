@@ -33,6 +33,13 @@
       "preferences": [
         {
           "type": "switch",
+          "key": "show_shuffle_order",
+          "title": "显示随机播放顺序",
+          "summary": "随机播放时，播放列表按实际播放顺序排列。切回其他模式后可拖动排序。需要 Hook 权限。",
+          "default_value": false
+        },
+        {
+          "type": "switch",
           "key": "smooth_progress",
           "title": "进度条平滑移动",
           "summary": "播放时让底部进度条连续移动，时间文字仍按秒更新。需要 Hook 权限。",

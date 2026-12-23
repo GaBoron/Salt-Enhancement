@@ -21,6 +21,7 @@ import dev.gaboron.enhancement.player.PlaybackPositionMemory
 import dev.gaboron.enhancement.player.PlayerBarGap
 import dev.gaboron.enhancement.player.PlayerBarText
 import dev.gaboron.enhancement.player.PlayerBarTextMode
+import dev.gaboron.enhancement.player.ShuffleQueue
 import dev.gaboron.enhancement.player.SmoothProgress
 import dev.gaboron.enhancement.player.VolumeDevicePicker
 import dev.gaboron.enhancement.power.PlayerKeepAwake
@@ -40,6 +41,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     private var volumeMemory: DeviceVolumeMemory? = null
     private var playerBar: PlayerBarGap? = null
     private var playerBarText: PlayerBarText? = null
+    private var shuffleQueue: ShuffleQueue? = null
     private var smoothProgress: SmoothProgress? = null
     private var volumeDevices: VolumeDevicePicker? = null
     private var lyricsCopy: LyricsCopyMenu? = null
@@ -86,6 +88,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         val lineIcons = config.get("sidebar_line_icons", false)
         val rightGap = config.get("player_bar_right_gap", false)
         val showBarLyrics = config.get("player_bar_lyrics", false)
+        val shuffle = config.get("show_shuffle_order", false)
         val smooth = config.get("smooth_progress", false)
         val showDevices = config.get("volume_output_devices", false)
         val textMode = PlayerBarTextMode.select(
@@ -96,7 +99,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         val showSmtcLyrics = config.get("smtc_lyrics", false)
         val awake = config.get("player_keep_awake", false)
         val checkUpdates = pluginContext.spwChannel == Channel.MS && config.get("check_plugin_updates", false)
-        val needsHook = compact || lineIcons || rightGap || smooth || showBarLyrics ||
+        val needsHook = compact || lineIcons || rightGap || shuffle || smooth || showBarLyrics ||
             textMode != PlayerBarTextMode.Native || showDevices || copyFormats || showSmtcLyrics ||
             awake || checkUpdates || formats.extensions.isNotEmpty()
         val canHook = !needsHook || WorkshopApi.manager.isPermissionGranted(PluginPermission.CLASS_TRANSFORM)
@@ -111,6 +114,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             removeKeepAwake()
             removePlayerBar()
             removePlayerBarText()
+            removeShuffleQueue()
             removeSmoothProgress()
             removeVolumeDevices()
             removeSidebar()
@@ -120,6 +124,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         configureKeepAwake(awake)
         configurePlayerBar(rightGap)
         configurePlayerBarText(textMode, showBarLyrics)
+        configureShuffleQueue(shuffle)
         configureSmoothProgress(smooth)
         configureVolumeDevices(showDevices)
         configureLyricsCopy(copyFormats)
@@ -256,6 +261,23 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         playerBarText = null
     }
 
+    private fun configureShuffleQueue(enabled: Boolean) {
+        if (!enabled) return removeShuffleQueue()
+        if (shuffleQueue != null) return
+        try {
+            shuffleQueue = ShuffleQueue().also { it.install(WorkshopApi.hookRegistrar) }
+        } catch (failure: Exception) {
+            reportUnavailable("显示随机播放顺序", failure)
+        } catch (failure: LinkageError) {
+            reportUnavailable("显示随机播放顺序", failure)
+        }
+    }
+
+    private fun removeShuffleQueue() {
+        shuffleQueue?.close()
+        shuffleQueue = null
+    }
+
     private fun configureSmoothProgress(enabled: Boolean) {
         if (!enabled) return removeSmoothProgress()
         if (smoothProgress != null) return
@@ -383,6 +405,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             removeAudio()
             removePlayerBar()
             removePlayerBarText()
+            removeShuffleQueue()
             removeSmoothProgress()
             removeVolumeDevices()
             removeSidebar()

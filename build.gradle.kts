@@ -103,6 +103,7 @@ checkCli.configure {
 }
 val checkPosition = hostCheck("checkPosition", "player.PositionChecksKt", "Check playback position across SPW restarts")
 val checkLibraryRefresh = hostCheck("checkLibraryRefresh", "library.LibraryRefreshChecksKt", "Check startup music library refresh")
+val checkShuffleQueue = hostCheck("checkShuffleQueue", "player.ShuffleQueueChecksKt", "Check random playback order and queue selection")
 val checkPlayerBar = hostCheck("checkPlayerBar", "player.PlayerBarChecksKt", "Check player bar navigation, labels and seek bar motion")
 val checkLyricsCopy = hostCheck("checkLyricsCopy", "player.LyricsCopyChecksKt", "Check the SPW lyrics submenu and clipboard formats")
 val checkAutoCenterCover = hostCheck("checkAutoCenterCover", "player.AutoCenterCoverChecksKt", "Check SPW cover centering and lyrics visibility")
@@ -119,7 +120,7 @@ hostCheck("identityCheck", "smtc.IdentityChecksKt", "Exercise temporary Windows 
 
 tasks.test {
     // The integration checks use SPW's own runtime in a separate JVM.
-    dependsOn(checkSidebar, checkPlayerBar, checkLyricsCopy, checkAutoCenterCover, checkKeepAwake, checkShortcuts,
+    dependsOn(checkSidebar, checkPlayerBar, checkShuffleQueue, checkLyricsCopy, checkAutoCenterCover, checkKeepAwake, checkShortcuts,
         checkPosition, checkLibraryRefresh, checkSmtc, checkPluginUpdates, checkCli)
     enabled = false
 }
