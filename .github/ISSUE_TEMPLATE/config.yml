@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 功能与设置说明
+    url: https://github.com/GaBoron/Salt-Enhancement/blob/main/docs/features.md
+    about: 查看各功能开关的权限要求、使用条件与关闭后的行为
+  - name: 命令行（spw）手册与排错
+    url: https://github.com/GaBoron/Salt-Enhancement/blob/main/docs/cli.md
+    about: 查看 spw 安装方法、命令列表、JSON 输出与退出码说明

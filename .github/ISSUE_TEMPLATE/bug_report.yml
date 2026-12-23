@@ -1,0 +1,103 @@
+name: 问题反馈
+description: 反馈插件功能异常、崩溃、兼容性问题或命令行报错
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先在 Issues 中搜索是否已有相同问题，并参考 [功能与设置](https://github.com/GaBoron/Salt-Enhancement/blob/main/docs/features.md) 或 [命令行手册](https://github.com/GaBoron/Salt-Enhancement/blob/main/docs/cli.md#退出码与排错) 确认权限与启用条件。
+
+  - type: dropdown
+    id: module
+    attributes:
+      label: 所属模块
+      options:
+        - 音乐库
+        - 播放
+        - 键盘快捷键
+        - 导航
+        - 迷你播放条
+        - 播放页
+        - 创意工坊
+        - 命令行（spw）
+        - Windows 集成
+        - 安装、权限或其他
+    validations:
+      required: true
+
+  - type: input
+    id: plugin_version
+    attributes:
+      label: Salt Enhancement 版本
+      placeholder: 例如 0.1.1，或预览包提交号（如 2639fb6）
+    validations:
+      required: true
+
+  - type: input
+    id: spw_version
+    attributes:
+      label: SPW 版本
+      placeholder: 例如 1.20.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: spw_channel
+    attributes:
+      label: SPW 发行渠道
+      options:
+        - Steam 版
+        - 微软商店版
+        - 不确定
+    validations:
+      required: true
+
+  - type: input
+    id: windows_version
+    attributes:
+      label: Windows 版本
+      placeholder: 例如 Windows 11 24H2（可选）
+
+  - type: textarea
+    id: related_settings
+    attributes:
+      label: 相关开关与权限
+      description: 列出已开启的相关开关和已授予的 SPW 权限。若问题涉及 `spw`，请附上执行的命令和退出码。
+      placeholder: |
+        开关：
+        权限：
+        （命令行问题可补充命令与退出码）
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro_steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_behavior
+    attributes:
+      label: 预期结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual_behavior
+    attributes:
+      label: 实际结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra_info
+    attributes:
+      label: 日志、截图或补充说明
+      description: 可附上报错输出、截图或相关日志；如关闭对应开关后恢复正常，也可在此说明。
