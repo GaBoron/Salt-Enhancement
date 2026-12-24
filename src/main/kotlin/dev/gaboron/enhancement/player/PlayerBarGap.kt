@@ -76,7 +76,7 @@ internal class PlayerBarGap private constructor(
                     base
                 }
             }
-            Box(gap, contentAlignment = Alignment.CenterEnd) {
+            Box(gap, contentAlignment = Alignment.Center) {
                 if (showProgress) ProgressLabel(args[0] as () -> Float)
             }
             // Leave the buttons and end padding at their natural width. The menu's own

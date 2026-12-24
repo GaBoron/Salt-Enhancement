@@ -101,15 +101,20 @@ private suspend fun checkBarProgress(navigation: TestNavigation, requests: List<
             .filter { it.boundsInRoot.left < areaWidth }
             .mapNotNull { it.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { s -> s.text } }
     }
-    fun gapInkCount(areaWidth: Int): Int = scene.render().use { image ->
+    fun gapInkBounds(areaWidth: Int): Pair<Int, Int>? = scene.render().use { image ->
         Bitmap.makeFromImage(image).use { bmp ->
-            var count = 0
+            var minX = Int.MAX_VALUE
+            var maxX = -1
             for (y in 0 until height) for (x in 0 until areaWidth) {
-                if (bmp.getColor(x, y) ushr 24 > 10) count++
+                if (bmp.getColor(x, y) ushr 24 > 10) {
+                    if (x < minX) minX = x
+                    if (x > maxX) maxX = x
+                }
             }
-            count
+            if (maxX < 0) null else minX to maxX
         }
     }
+    fun gapInkCount(areaWidth: Int): Int = if (gapInkBounds(areaWidth) == null) 0 else 1
     suspend fun click(x: Float) {
         val point = Offset(x, height / 2f)
         scene.sendPointerEvent(
@@ -132,16 +137,20 @@ private suspend fun checkBarProgress(navigation: TestNavigation, requests: List<
         check(texts(gapWidth).isEmpty() && gapInkCount(gapWidth) == 0) { "Progress shown with unknown duration" }
         publish("p1", 83_000, 225_000)
         check(texts(gapWidth) == listOf("01:23 / 03:45")) { "Unexpected progress text: ${texts(gapWidth)}" }
-        val visibleInk = gapInkCount(gapWidth)
-        check(visibleInk > 20) { "Progress text was not drawn" }
+        val bounds = checkNotNull(gapInkBounds(gapWidth)) { "Progress text was not drawn" }
+        val inkCenter = (bounds.first + bounds.second) / 2f
+        val expectedCenter = gapWidth / 2f
+        check(kotlin.math.abs(inkCenter - expectedCenter) <= 2f) {
+            "Progress text not horizontally centered: bounds=$bounds, center=$inkCenter, expected=$expectedCenter"
+        }
         publish("p1", 84_500, 225_000)
         check(texts(gapWidth) == listOf("01:24 / 03:45"))
-        click(gapWidth - 30f)
+        click(expectedCenter)
         check(requests.size == before) { "Opened player when clickToOpen was false" }
 
         gap.clickToOpen = true
         repeat(3) { scene.render().close() }
-        click(gapWidth - 30f)
+        click(expectedCenter)
         check(requests.drop(before) == listOf("Expand")) { "Clicking progress did not open player" }
         check(texts(gapWidth) == listOf("01:24 / 03:45"))
 
@@ -159,7 +168,7 @@ private suspend fun checkBarProgress(navigation: TestNavigation, requests: List<
 
         width = 320
         repeat(3) { scene.render().close() }
-        check(gapInkCount(gapWidth) > 20) { "Progress did not reappear after widening" }
+        check(gapInkBounds(gapWidth) != null) { "Progress did not reappear after widening" }
 
         player.clear()
         withTimeout(3000) { while (progress.media.value != null) delay(5) }
