@@ -7,10 +7,12 @@ package dev.gaboron.enhancement.player
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.ProvidedValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ImageComposeScene
@@ -74,10 +76,22 @@ private fun checkBarProgressFormat() {
     check(formatBarProgress(3_723_000, 5_400_000) == "01:02:03 / 01:30:00")
 }
 
+@Suppress("UNCHECKED_CAST")
 private suspend fun checkBarProgress(navigation: TestNavigation, requests: List<String>) {
     val gap = PlayerBarGap.resolve(WorkshopApi::class.java)
     gap.clickToOpen = false
     gap.showProgress = true
+    val ui = DesktopUi(WorkshopApi::class.java, "player.mini")
+    val capsuleLocal = with(ui) {
+        marked("MiniPlayerCoverItem").calls().single {
+            it.owner().asInternalName().startsWith("com/xuncorp/voxzen/ui/player/mini/") &&
+                it.type().equalsString("()Landroidx/compose/runtime/ProvidableCompositionLocal;")
+        }.target().invoke(null) as ProvidableCompositionLocal<Any>
+    }
+    val geometryType = with(ui) { marked("rememberMiniPlayerCapsuleGeometry").target().returnType }
+    val floatingGeometry = geometryType.constructors.single().newInstance(1f, true, 0f, 0.toByte())
+    val dockedGeometry = geometryType.constructors.single().newInstance(0f, false, 0f, 0.toByte())
+    var floating by mutableStateOf(true)
     val player = LocalPlayer()
     val progress = PlaybackProgress()
     val owner = menuViewModelOwner()
@@ -85,7 +99,8 @@ private suspend fun checkBarProgress(navigation: TestNavigation, requests: List<
     var controlsAlpha by mutableFloatStateOf(1f)
     val height = 56
     val scene = ImageComposeScene(320, height, Density(1f)) {
-        CompositionLocalProvider(navigation.local provides navigation.navigator, owner) {
+        val geometry = if (floating) floatingGeometry else dockedGeometry
+        CompositionLocalProvider(navigation.local provides navigation.navigator, owner, capsuleLocal provides geometry) {
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.width(width.dp).fillMaxHeight()) {
                     Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
@@ -141,7 +156,21 @@ private suspend fun checkBarProgress(navigation: TestNavigation, requests: List<
         val inkCenter = (bounds.first + bounds.second) / 2f
         val expectedCenter = gapWidth / 2f
         check(kotlin.math.abs(inkCenter - expectedCenter) <= 2f) {
-            "Progress text not horizontally centered: bounds=$bounds, center=$inkCenter, expected=$expectedCenter"
+            "Progress text not centered in capsule mode: bounds=$bounds, center=$inkCenter, expected=$expectedCenter"
+        }
+
+        floating = false
+        repeat(3) { scene.render().close() }
+        val dockedBounds = checkNotNull(gapInkBounds(gapWidth)) { "Progress text was not drawn in docked mode" }
+        check(dockedBounds.second in (gapWidth - 12)..(gapWidth - 6)) {
+            "Progress text not right-aligned in docked mode: bounds=$dockedBounds, gapWidth=$gapWidth"
+        }
+
+        floating = true
+        repeat(3) { scene.render().close() }
+        val restoredBounds = checkNotNull(gapInkBounds(gapWidth))
+        check(restoredBounds == bounds) {
+            "Progress text did not return to center in capsule mode: $restoredBounds vs $bounds"
         }
         publish("p1", 84_500, 225_000)
         check(texts(gapWidth) == listOf("01:24 / 03:45"))

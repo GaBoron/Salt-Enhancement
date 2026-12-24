@@ -34,6 +34,7 @@ internal class PlayerBarGap private constructor(
     private val navigator: CompositionLocal<Any>,
     private val sheet: Method,
     private val toggle: Method,
+    private val capsule: Pair<CompositionLocal<Any>, Method>?,
 ) : AutoCloseable {
     private var hook: AutoCloseable? = null
     private var active by mutableStateOf(true)
@@ -76,13 +77,20 @@ internal class PlayerBarGap private constructor(
                     base
                 }
             }
-            Box(gap, contentAlignment = Alignment.Center) {
+            val alignment = if (showProgress) progressAlignment() else Alignment.CenterEnd
+            Box(gap, contentAlignment = alignment) {
                 if (showProgress) ProgressLabel(args[0] as () -> Float)
             }
             // Leave the buttons and end padding at their natural width. The menu's own
             // weighted spacer shrinks to zero, so only its former space handles clicks.
             Menu(args[0], Modifier.width(IntrinsicSize.Max))
         }
+    }
+
+    @Composable
+    private fun progressAlignment(): Alignment {
+        val (local, active) = capsule ?: return Alignment.CenterEnd
+        return if (active.invoke(local.current) == true) Alignment.Center else Alignment.CenterEnd
     }
 
     @Composable
@@ -153,8 +161,37 @@ internal class PlayerBarGap private constructor(
                 }.target()
                 val local = surface.calls().single { it.name().equalsString("getLocalNavigator") }.target()
                 @Suppress("UNCHECKED_CAST")
-                PlayerBarGap(menuSite, local.invoke(null) as CompositionLocal<Any>, sheet, toggle)
+                PlayerBarGap(
+                    menuSite, local.invoke(null) as CompositionLocal<Any>, sheet, toggle, resolveCapsule(host)
+                )
             }
+        }
+
+        @Suppress("UNCHECKED_CAST")
+        private fun resolveCapsule(host: Class<*>): Pair<CompositionLocal<Any>, Method>? = try {
+            with(DesktopUi(host, "player.mini")) {
+                val local = marked("MiniPlayerCoverItem").calls().single {
+                    it.owner().asInternalName().startsWith("com/xuncorp/voxzen/ui/player/mini/") &&
+                        it.type().equalsString("()Landroidx/compose/runtime/ProvidableCompositionLocal;")
+                }.target().invoke(null) as CompositionLocal<Any>
+                val geometry = marked("rememberMiniPlayerCapsuleGeometry").target().returnType
+                val active = geometry.declaredMethods.single {
+                    it.parameterCount == 0 && it.returnType == Boolean::class.java
+                }
+                local to active
+            }
+        } catch (failure: Exception) {
+            warnCapsuleUnavailable(failure)
+            null
+        } catch (failure: LinkageError) {
+            warnCapsuleUnavailable(failure)
+            null
+        }
+
+        private fun warnCapsuleUnavailable(error: Throwable) {
+            System.getLogger(PlayerBarGap::class.java.name).log(
+                System.Logger.Level.WARNING, "无法读取迷你播放条胶囊状态，进度将默认右对齐", error
+            )
         }
     }
 }
