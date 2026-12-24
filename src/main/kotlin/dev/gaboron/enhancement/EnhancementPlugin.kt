@@ -123,7 +123,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             return
         }
         configureKeepAwake(awake)
-        configurePlayerBar(rightGap, showBarProgress)
+        configurePlayerBar(rightGap, showBarProgress, textMode == PlayerBarTextMode.Marquee)
         configurePlayerBarText(textMode, showBarLyrics)
         configureShuffleQueue(shuffle)
         configureSmoothProgress(smooth)
@@ -223,7 +223,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         audio = null
     }
 
-    private fun configurePlayerBar(clickToOpen: Boolean, showProgress: Boolean) {
+    private fun configurePlayerBar(clickToOpen: Boolean, showProgress: Boolean, marquee: Boolean) {
         if (!clickToOpen && !showProgress) {
             removePlayerBar()
             return
@@ -234,6 +234,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             }
             current.clickToOpen = clickToOpen
             current.showProgress = showProgress
+            current.marquee = marquee
             playerBar = current
         } catch (failure: Exception) {
             reportUnavailable("播放条右侧区域", failure)

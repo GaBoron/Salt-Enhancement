@@ -52,6 +52,7 @@ internal class PlayerBarGap private constructor(
     private var active by mutableStateOf(true)
     var clickToOpen by mutableStateOf(true)
     var showProgress by mutableStateOf(false)
+    var marquee by mutableStateOf(false)
     private val progress by lazy {
         try {
             PlaybackProgress()
@@ -101,6 +102,7 @@ internal class PlayerBarGap private constructor(
         if (artist != null) {
             Text(
                 text = artist,
+                modifier = if (marquee) Modifier.playerBarMarquee() else Modifier,
                 color = SaltTheme.colors.subText,
                 style = SaltTheme.textStyles.sub,
                 maxLines = 1,
@@ -194,6 +196,7 @@ internal class PlayerBarGap private constructor(
         active = false
         clickToOpen = false
         showProgress = false
+        marquee = false
         for (handle in handles.asReversed()) {
             runCatching { handle.close() }.onFailure {
                 System.getLogger(javaClass.name).log(System.Logger.Level.WARNING, "无法移除播放条 Hook", it)

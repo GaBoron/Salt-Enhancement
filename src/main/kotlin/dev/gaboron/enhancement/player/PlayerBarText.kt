@@ -46,6 +46,9 @@ internal enum class PlayerBarTextMode {
     }
 }
 
+internal fun Modifier.playerBarMarquee(): Modifier =
+    basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1200, repeatDelayMillis = 1200)
+
 internal class PlayerBarText(
     initial: PlayerBarTextMode,
     private val documents: () -> StateFlow<*> = { PlayerLyrics.content() }
@@ -125,11 +128,8 @@ private class TrackLabels(
     private val column = Decoration(nodes)
     private val title = Decoration(nodes)
     private val artist = Decoration(nodes)
-    private fun display(line: Decoration) = when {
-        expansion != null -> watch.expandText(expansion, line)
-        marquee -> watch.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1200, repeatDelayMillis = 1200)
-        else -> watch
-    }
+    private val marqueeDisplay = if (marquee) watch.playerBarMarquee() else watch
+    private fun display(line: Decoration) = if (expansion != null) watch.expandText(expansion, line) else marqueeDisplay
     private val titleDisplay = if (motion == null) display(title) else {
         motion.wrap(display(title)) {
             if (expansion?.hidden == true) expansion.available else column.width
@@ -158,16 +158,21 @@ private class TrackLabels(
     }
 
     private fun update(cover: LayoutInfo, info: LayoutInfo) = with(nodes) {
-        // The collapsed cover reserves space for artwork before the text column.
-        // The expanded player has a seek bar instead of an artist.
-        val labels = if (cover.childrenInfo.size == 2) info.findLabels() else null
-        collapsed = labels != null
-        title.applyTo(labels?.first(), titleDisplay, lyric?.text)
+        val isCollapsed = cover.childrenInfo.size == 2
+        val labels = if (isCollapsed || marquee) info.findLabels() else null
+        collapsed = isCollapsed && labels != null
+        val useLyric = collapsed && lyric != null
+        title.applyTo(
+            labels?.first(),
+            if (isCollapsed) titleDisplay else marqueeDisplay,
+            if (useLyric) lyric?.text else null
+        )
 
-        // Each AnimatedContent slot wraps either the artist or the row of mouse hints.
-        val slot = labels?.last()?.childrenInfo?.lastOrNull()
+        // When collapsed, each AnimatedContent slot wraps either the artist or the row of mouse hints.
+        // When expanded, MiniTimeText occupies index 2 and PlayerBarGap's optional artist owns its own marquee.
+        val slot = if (isCollapsed) labels?.getOrNull(2)?.childrenInfo?.lastOrNull() else null
         val secondary = slot?.childrenInfo?.singleOrNull()
-        if (secondary?.hasText == true) artist.applyTo(secondary, artistDisplay, lyric?.subtitle)
+        if (secondary?.hasText == true) artist.applyTo(secondary, artistDisplay, if (useLyric) lyric?.subtitle else null)
         else artist.applyTo(secondary, watch)
     }
 
@@ -233,7 +238,7 @@ internal class PlayerBarNodes {
     // Walk through AnimatedContent wrappers only while there is a single layout.
     fun LayoutInfo.findLabels(): List<LayoutInfo>? {
         val items = childrenInfo
-        if (items.size == 3 && items.first().hasText && items[1].modifier == Modifier.height(2.dp)) return items
+        if (items.size >= 3 && items.first().hasText && items[1].modifier == Modifier.height(2.dp)) return items
         return items.singleOrNull()?.findLabels()
     }
 }

@@ -58,6 +58,7 @@ fun main() = runBlocking {
         checkMenu(navigation, requests, width = 200, density = 1.25f)
         checkBarProgress(navigation, requests)
         checkBarExpandedArtist()
+        checkExpandedBarBothLinesMarquee()
         checkPlayerBarText(navigation, menuViewModelOwner(), scale = 1f)
         checkPlayerBarText(navigation, menuViewModelOwner(), scale = 1.25f)
         checkBarGapSetting()
@@ -263,9 +264,10 @@ private suspend fun checkBarExpandedArtist() {
             ref.close()
         }
     }
-    fun actualPixels(): List<Int> {
-        repeat(3) { scene.render().close() }
-        return scene.render().use { image ->
+    var time = 0L
+    fun actualPixels(advanceMs: Long = 16): List<Int> {
+        time += advanceMs
+        return scene.render(time * 1_000_000).use { image ->
             Bitmap.makeFromImage(image).use { bmp ->
                 List(280 * 64) { i -> bmp.getColor(i % 280, i / 280) }
             }
@@ -285,23 +287,97 @@ private suspend fun checkBarExpandedArtist() {
     }
     try {
         val xuSongRef = artistRef("许嵩")
+        repeat(3) { actualPixels() }
         check(actualPixels() == xuSongRef) { "Expanded bar did not match artist pixels" }
 
         // Change both position AND duration (the exact trigger that leaked 00:0403:50).
         emitTrack("exp1", "安徒生不后悔", "许嵩", 5_000, 252_000)
+        repeat(3) { actualPixels() }
         check(actualPixels() == xuSongRef) { "Time/duration leaked through on progress update" }
 
         gap.showProgress = false
+        repeat(3) { actualPixels() }
         check(actualPixels() == nativeRef()) { "Native time text not restored when showProgress=false" }
 
         gap.showProgress = true
         emitTrack("exp2", "安徒生不后悔", "周杰伦", 12_000, 293_000)
+        repeat(3) { actualPixels() }
         check(actualPixels() == artistRef("周杰伦")) { "Updated artist pixels did not match" }
 
+        val longArtist = "All The Times (Mandarin Version) - A Very Long Artist Name"
+        emitTrack("exp3", "安徒生不后悔", longArtist, 12_000, 293_000)
+        repeat(3) { actualPixels() }
+        val staticLong = actualPixels()
+        check(actualPixels(2000) == staticLong) { "Long expanded artist scrolled while marquee was disabled" }
+
+        gap.marquee = true
+        repeat(3) { actualPixels() }
+        val marqueeStart = actualPixels()
+        check(actualPixels(500) == marqueeStart) { "Long expanded artist started scrolling before initial delay" }
+        check(actualPixels(1500) != marqueeStart) { "Long expanded artist did not scroll when marquee was enabled" }
+
+        gap.marquee = false
+        repeat(3) { actualPixels() }
+        check(actualPixels(2000) == staticLong) { "Long expanded artist did not stop when marquee was disabled" }
+
         gap.close()
+        repeat(3) { actualPixels() }
         check(actualPixels() == nativeRef()) { "Native time text not restored on close" }
-        println("Expanded player bar artist preservation, ticks, duration change, switch and restore passed (pixel-exact)")
+        println("Expanded player bar artist preservation, ticks, duration change, marquee, switch and restore passed (pixel-exact)")
     } finally {
+        gap.close()
+        loadTrack(null)
+        scene.close()
+    }
+}
+
+private suspend fun checkExpandedBarBothLinesMarquee() {
+    val gap = PlayerBarGap.resolve(WorkshopApi::class.java)
+    val timeSite = checkNotNull(gap.expandedTime) { "Expanded time text entry not resolved" }
+    val text = PlayerBarText(PlayerBarTextMode.Marquee)
+    val longTitle = "All The Times (Mandarin Version) - A Very Long Song Title"
+    val longArtist = "All The Times (Mandarin Version) - A Very Long Artist Name"
+    val scene = ImageComposeScene(280, 64, Density(1f)) {
+        Row(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f)) {
+                Column(Modifier.fillMaxWidth()) {
+                    com.moriafly.salt.ui.Text(longTitle, maxLines = 1)
+                    Spacer(Modifier.height(2.dp))
+                    timeSite.method.invoke(null, Modifier, currentComposer, 0, 1)
+                    gap.ExpandedArtist()
+                }
+            }
+            text.Decorate { 1f }
+        }
+    }
+    var time = 0L
+    fun renderSplit(advanceMs: Long = 16): Labels {
+        time += advanceMs
+        return scene.render(time * 1_000_000).use { image ->
+            Bitmap.makeFromImage(image).use { bmp ->
+                fun ink(ys: IntRange) = buildList {
+                    for (y in ys) for (x in 0 until 280) {
+                        if (bmp.getColor(x, y) ushr 24 > 30) add(y * 280 + x)
+                    }
+                }
+                Labels(ink(0 until 24), ink(24 until 64))
+            }
+        }
+    }
+    try {
+        gap.showProgress = true
+        gap.marquee = true
+        loadTrack(longTitle, longArtist, id = "both-long")
+        repeat(3) { renderSplit() }
+        val start = renderSplit()
+        check(start.title.isNotEmpty() && start.artist.isNotEmpty())
+        check(renderSplit(500) == start) { "Expanded title or artist scrolled before initial delay" }
+        val moved = renderSplit(1500)
+        check(moved.title != start.title) { "Expanded title did not scroll with 4-child Expand column" }
+        check(moved.artist != start.artist) { "Expanded artist did not scroll with 4-child Expand column" }
+        println("Expanded bar 4-child column title and artist simultaneous marquee passed")
+    } finally {
+        text.close()
         gap.close()
         loadTrack(null)
         scene.close()

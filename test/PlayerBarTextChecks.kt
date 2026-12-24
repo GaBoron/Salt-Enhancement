@@ -208,6 +208,29 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
         repeat(3) { frame(expanded = true) }
         val narrow = frame(expanded = true)
         check(rightEdge(narrow.title) > 590 && rightEdge(narrow.artist) > 590)
+        // Verify expanded playback bar title marquee (with and without showLyrics).
+        currentSheet = expandedSheet
+        text.mode = PlayerBarTextMode.select(marquee = true, expand = false)
+        repeat(12) { advance(100) }
+        val expandedStart = frame()
+        check(frame(500) == expandedStart) { "Expanded title scrolled before initial delay" }
+        check(frame(1500).title != expandedStart.title) { "Expanded title did not scroll when marquee was enabled" }
+
+        text.showLyrics = true
+        repeat(3) { advance() }
+        check(documents.subscriptionCount.value == 0) { "Lyrics subscribed while playback page was expanded" }
+        val expandedWithLyrics = frame()
+        check(frame(1500).title != expandedWithLyrics.title) { "Expanded title stopped scrolling when lyrics setting was enabled" }
+        text.showLyrics = false
+
+        text.mode = PlayerBarTextMode.select(marquee = false, expand = false)
+        repeat(3) { advance() }
+        val expandedStatic = frame()
+        check(frame(2000).title == expandedStatic.title) { "Expanded title kept scrolling after marquee was disabled" }
+
+        currentSheet = sheet
+        repeat(12) { advance(100) }
+
         text.mode = PlayerBarTextMode.select(marquee = true, expand = false)
         repeat(3) { frame() }
         val again = frame()
