@@ -47,6 +47,13 @@
         },
         {
           "type": "switch",
+          "key": "seek_preview_lyrics",
+          "title": "进度条跳转时显示当前歌词",
+          "summary": "悬停或拖动底部进度条时，在时间气泡中同时显示对应位置的歌词。需要 Hook 权限。",
+          "default_value": false
+        },
+        {
+          "type": "switch",
           "key": "volume_output_devices",
           "title": "在音量弹窗中选择输出设备",
           "summary": "点击播放条的音量按钮，在滑块上方切换椒盐的输出设备。默认跟随系统，与音频引擎设置同步。需要 Hook 权限。",

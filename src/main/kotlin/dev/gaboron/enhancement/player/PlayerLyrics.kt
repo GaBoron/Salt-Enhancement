@@ -37,11 +37,18 @@ internal object PlayerLyrics {
     private val lines by lazy {
         document.returnType.declaredMethods.single { it.parameterCount == 0 && it.returnType == List::class.java }
     }
-    private val mainText by lazy {
-        val type = (lines.genericReturnType as ParameterizedType).actualTypeArguments.single() as Class<*>
-        val line = type.constructors.single().newInstance(0L, 1000L, emptyList<Any>(), "translation")
-        stringGetter(line, "")
+    private val lineType by lazy {
+        (lines.genericReturnType as ParameterizedType).actualTypeArguments.single() as Class<*>
     }
+    private val sampleLine by lazy {
+        lineType.constructors.single().newInstance(1L, 2L, emptyList<Any>(), "translation")
+    }
+    private fun longGetter(instance: Any, expected: Long) = instance.javaClass.declaredMethods.single {
+        it.parameterCount == 0 && it.returnType == Long::class.java && it.invoke(instance) == expected
+    }
+    private val lineStart by lazy { longGetter(sampleLine, 1L) }
+    private val lineEnd by lazy { longGetter(sampleLine, 2L) }
+    private val mainText by lazy { stringGetter(sampleLine, "") }
 
     fun media() = observe("getMediaItem")
     fun currentLine() = observe("getLyricsLine")
@@ -67,4 +74,41 @@ internal object PlayerLyrics {
         if (line !in lines.invoke(loaded) as List<*>) return null
         return (mainText.invoke(line) as String).trim().takeIf { it.isNotEmpty() }
     }
+
+    fun timedLines(id: String, result: Any?): List<TimedLyricLine> {
+        val loaded = documentFor(id, result) ?: return emptyList()
+        val items = lines.invoke(loaded) as List<*>
+        return items.mapNotNull { item ->
+            if (item == null) return@mapNotNull null
+            TimedLyricLine(
+                startTime = lineStart.invoke(item) as Long,
+                endTime = lineEnd.invoke(item) as Long,
+                text = (mainText.invoke(item) as String).trim(),
+            )
+        }.sortedBy { it.startTime }
+    }
+}
+
+internal data class TimedLyricLine(val startTime: Long, val endTime: Long, val text: String)
+
+/** Resolve the lyric line active at [timeMs], returning null during intros, interludes, or blank cues. */
+internal fun findLyricAt(lines: List<TimedLyricLine>, timeMs: Long): String? {
+    if (timeMs < 0L || lines.isEmpty()) return null
+    val latestStart = lines.lastOrNull { it.startTime <= timeMs }?.startTime ?: return null
+    var bestStart = Long.MIN_VALUE
+    var bestText = ""
+    for (line in lines) {
+        if (line.startTime > timeMs) break
+        // Unterminated lines (endTime <= startTime) end when a later cue begins.
+        val active = if (line.endTime > line.startTime) {
+            timeMs < line.endTime
+        } else {
+            line.startTime == latestStart
+        }
+        if (active && (line.startTime > bestStart || (line.startTime == bestStart && bestText.isEmpty() && line.text.isNotEmpty()))) {
+            bestStart = line.startTime
+            bestText = line.text
+        }
+    }
+    return bestText.takeIf { it.isNotEmpty() }
 }

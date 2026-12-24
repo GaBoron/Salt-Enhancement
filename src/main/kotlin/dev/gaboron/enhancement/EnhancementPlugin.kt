@@ -21,6 +21,7 @@ import dev.gaboron.enhancement.player.PlaybackPositionMemory
 import dev.gaboron.enhancement.player.PlayerBarGap
 import dev.gaboron.enhancement.player.PlayerBarText
 import dev.gaboron.enhancement.player.PlayerBarTextMode
+import dev.gaboron.enhancement.player.SeekPreviewLyrics
 import dev.gaboron.enhancement.player.ShuffleQueue
 import dev.gaboron.enhancement.player.SmoothProgress
 import dev.gaboron.enhancement.player.VolumeDevicePicker
@@ -43,6 +44,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     private var playerBarText: PlayerBarText? = null
     private var shuffleQueue: ShuffleQueue? = null
     private var smoothProgress: SmoothProgress? = null
+    private var seekPreviewLyrics: SeekPreviewLyrics? = null
     private var volumeDevices: VolumeDevicePicker? = null
     private var lyricsCopy: LyricsCopyMenu? = null
     private var keepAwake: PlayerKeepAwake? = null
@@ -91,6 +93,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         val showBarLyrics = config.get("player_bar_lyrics", false)
         val shuffle = config.get("show_shuffle_order", false)
         val smooth = config.get("smooth_progress", false)
+        val seekLyrics = config.get("seek_preview_lyrics", false)
         val showDevices = config.get("volume_output_devices", false)
         val textMode = PlayerBarTextMode.select(
             marquee = config.get("player_bar_marquee", false),
@@ -100,7 +103,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         val showSmtcLyrics = config.get("smtc_lyrics", false)
         val awake = config.get("player_keep_awake", false)
         val checkUpdates = pluginContext.spwChannel == Channel.MS && config.get("check_plugin_updates", false)
-        val needsHook = compact || lineIcons || rightGap || showBarProgress || shuffle || smooth || showBarLyrics ||
+        val needsHook = compact || lineIcons || rightGap || showBarProgress || shuffle || smooth || seekLyrics || showBarLyrics ||
             textMode != PlayerBarTextMode.Native || showDevices || copyFormats || showSmtcLyrics ||
             awake || checkUpdates || formats.extensions.isNotEmpty()
         val canHook = !needsHook || WorkshopApi.manager.isPermissionGranted(PluginPermission.CLASS_TRANSFORM)
@@ -117,6 +120,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             removePlayerBarText()
             removeShuffleQueue()
             removeSmoothProgress()
+            removeSeekPreviewLyrics()
             removeVolumeDevices()
             removeSidebar()
             warn("请授予 Salt Enhancement 的 Hook 权限，然后重新启用插件。")
@@ -127,6 +131,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         configurePlayerBarText(textMode, showBarLyrics)
         configureShuffleQueue(shuffle)
         configureSmoothProgress(smooth)
+        configureSeekPreviewLyrics(seekLyrics)
         configureVolumeDevices(showDevices)
         configureLyricsCopy(copyFormats)
         configureSidebar(compact, lineIcons, starting)
@@ -301,6 +306,25 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         smoothProgress = null
     }
 
+    private fun configureSeekPreviewLyrics(enabled: Boolean) {
+        if (!enabled) return removeSeekPreviewLyrics()
+        if (seekPreviewLyrics != null) return
+        try {
+            seekPreviewLyrics = SeekPreviewLyrics.resolve(WorkshopApi::class.java).also {
+                it.install(WorkshopApi.hookRegistrar)
+            }
+        } catch (failure: Exception) {
+            reportUnavailable("进度条预览歌词", failure)
+        } catch (failure: LinkageError) {
+            reportUnavailable("进度条预览歌词", failure)
+        }
+    }
+
+    private fun removeSeekPreviewLyrics() {
+        seekPreviewLyrics?.close()
+        seekPreviewLyrics = null
+    }
+
     private fun configureVolumeDevices(enabled: Boolean) {
         if (!enabled) return removeVolumeDevices()
         if (volumeDevices != null) return
@@ -413,6 +437,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             removePlayerBarText()
             removeShuffleQueue()
             removeSmoothProgress()
+            removeSeekPreviewLyrics()
             removeVolumeDevices()
             removeSidebar()
         }

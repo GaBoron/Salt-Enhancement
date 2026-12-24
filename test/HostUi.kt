@@ -114,9 +114,11 @@ private val lookupTypes = listOf(String::class.java, String::class.java, String:
 
 internal class TestUiRegistrar(
     private val replacements: Set<Site>,
-    private val observers: Set<Site> = emptySet()
+    private val observers: Set<Site> = emptySet(),
+    private val methods: Set<Method> = emptySet(),
 ) : HookRegistrar() {
     val registered = mutableMapOf<Site, ComposableHook>()
+    val hookedMethods = mutableMapOf<Method, MethodHook>()
 
     override fun replaceComposable(
         className: String, methodName: String, inClass: String, parameterTypes: List<String>?,
@@ -146,7 +148,18 @@ internal class TestUiRegistrar(
 
     override fun hookMethod(
         className: String, methodName: String, parameterTypes: List<String>?, callback: MethodHook
-    ): HookHandle = error(methodName)
+    ): HookHandle {
+        val method = methods.single {
+            it.declaringClass.name == className && it.name == methodName &&
+                it.parameterTypes.map { type -> type.name } == parameterTypes
+        }
+        check(hookedMethods.put(method, callback) == null)
+        return object : HookHandle {
+            override fun unhook() {
+                check(hookedMethods.remove(method) === callback)
+            }
+        }
+    }
 
     override fun <S : Any> appendContent(
         className: String, methodName: String, inClass: String, parameter: String, scopeType: Class<S>,
