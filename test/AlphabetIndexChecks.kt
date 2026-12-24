@@ -52,33 +52,52 @@ private fun checkBuildAlphabetIndex() {
     check(buildAlphabetIndex(emptyList(), hasHeader = true, descending = false, topPadding = 0.dp, bottomPadding = 0.dp) == null)
 
     val tracks = buildAlphabetIndex(
-        groups = listOf('#' to 2, 'a' to 3, 'C' to 1, 'A' to 4),
+        groups = listOf('0' to 2, 'a' to 3, 'C' to 1, 'A' to 4, '#' to 2),
         hasHeader = true,
         descending = false,
         topPadding = 40.dp,
         bottomPadding = 60.dp,
     )!!
     check(tracks.topPadding == 40.dp && tracks.bottomPadding == 60.dp)
-    check(tracks.entries.map { it.label } == (listOf("#") + ('A'..'Z').map { it.toString() }))
-    // index 0 = QuickPlay header; # header = 1 (2 tracks: 2,3); a header = 4 (3 tracks: 5,6,7); C header = 8
-    check(tracks.sections == listOf(AlphabetSection('#', 1), AlphabetSection('A', 4), AlphabetSection('C', 8)))
-    check(tracks.entries.first { it.key == '#' }.targetIndex == 1)
+    check(tracks.entries.map { it.label } == (listOf("0") + ('A'..'Z').map { it.toString() } + "#"))
+    // index 0 = QuickPlay header; 0 header = 1 (2 tracks: 2,3); a header = 4 (3 tracks: 5,6,7);
+    // C header = 8 (1 track: 9); A dup skipped (4 tracks: 11..14); # header = 15
+    check(
+        tracks.sections == listOf(
+            AlphabetSection('0', 1),
+            AlphabetSection('A', 4),
+            AlphabetSection('C', 8),
+            AlphabetSection('#', 15),
+        )
+    )
+    check(tracks.entries.first { it.key == '0' }.targetIndex == 1)
     check(tracks.entries.first { it.key == 'A' }.targetIndex == 4)
     check(tracks.entries.first { it.key == 'B' }.targetIndex == null)
     check(tracks.entries.first { it.key == 'C' }.targetIndex == 8)
+    check(tracks.entries.first { it.key == '#' }.targetIndex == 15)
 
     val albumsDesc = buildAlphabetIndex(
-        groups = listOf('Z' to 2, 'M' to 5, 'α' to 1),
+        groups = listOf('#' to 1, 'Z' to 2, 'M' to 5, '0' to 1, 'α' to 1),
         hasHeader = false,
         descending = true,
         topPadding = 0.dp,
         bottomPadding = 0.dp,
     )!!
-    check(albumsDesc.sections == listOf(AlphabetSection('Z', 0), AlphabetSection('M', 2), AlphabetSection('Α', 7)))
-    check(albumsDesc.entries.first().label == "Z")
-    check(albumsDesc.entries[26].label == "#")
+    check(
+        albumsDesc.sections == listOf(
+            AlphabetSection('#', 0),
+            AlphabetSection('Z', 1),
+            AlphabetSection('M', 3),
+            AlphabetSection('0', 8),
+            AlphabetSection('Α', 9),
+        )
+    )
+    check(albumsDesc.entries.first().label == "#")
+    check(albumsDesc.entries[1].label == "Z")
+    check(albumsDesc.entries[26].label == "A")
+    check(albumsDesc.entries[27].label == "0")
     check(albumsDesc.entries.last().label == "Α")
-    check(albumsDesc.entries.last().targetIndex == 7)
+    check(albumsDesc.entries.last().targetIndex == 9)
 }
 
 private fun checkActiveLetterForIndex() {
@@ -195,7 +214,9 @@ private fun checkLiveBindingBuilders() {
         descending = true,
         padding,
     )!!
-    check(trackIndexDesc.entries.first().label == "Z")
+    check(trackIndexDesc.entries.first().label == "#")
+    check(trackIndexDesc.entries[1].label == "Z")
+    check(trackIndexDesc.entries[27].label == "0")
 
     // Non-alphabetical TrackGroupKey.None must return null.
     check(feature.tracks.build(listOf(groupCtor.newInstance(trackNoneInstance, listOf("1"))), false, padding) == null)
@@ -302,9 +323,14 @@ private fun checkFirstFrameScrollbarBeforePublish() {
 private suspend fun checkRailRenderingAndSmoothScroll() {
     val feature = AlphabetIndex.resolve(WorkshopApi::class.java)
     try {
-        // Test LazyColumn with QuickPlay header + pinned stickyHeaders + variable row heights.
-        val listGroups = listOf('A' to 20, 'M' to 20, 'Z' to 20)
+        // Test LazyColumn with QuickPlay header + '0', 'A', 'C', 'M', 'Z', '#' groups + pinned stickyHeaders.
+        val listGroups = listOf('0' to 5, 'A' to 20, 'C' to 10, 'M' to 20, 'Z' to 20, '#' to 5)
         val listData = buildAlphabetIndex(listGroups, hasHeader = true, descending = false, topPadding = 0.dp, bottomPadding = 0.dp)!!
+        val sectionMap = listData.sections.associate { it.key to it.targetIndex }
+        val aIdx = sectionMap.getValue('A')
+        val cIdx = sectionMap.getValue('C')
+        val mIdx = sectionMap.getValue('M')
+        val zIdx = sectionMap.getValue('Z')
         lateinit var listStateRef: LazyListState
         val listScene = ImageComposeScene(400, 540, Density(1f)) {
             val state = rememberLazyListState()
@@ -334,9 +360,15 @@ private suspend fun checkRailRenderingAndSmoothScroll() {
             var nanos = 16_000_000L
             repeat(4) { nanos = pump(listScene, start = nanos) }
             val nodes = listScene.semanticsOwners.flatMap { it.getAllSemanticsNodes(mergingEnabled = false) }
+            val zeroNode = nodes.single { it.config.getOrNull(SemanticsProperties.ContentDescription) == listOf("0") }
+            val hashNode = nodes.single { it.config.getOrNull(SemanticsProperties.ContentDescription) == listOf("#") }
             val zNode = nodes.single { it.config.getOrNull(SemanticsProperties.ContentDescription) == listOf("Z") }
             val mNode = nodes.single { it.config.getOrNull(SemanticsProperties.ContentDescription) == listOf("M") }
+            val cNode = nodes.single { it.config.getOrNull(SemanticsProperties.ContentDescription) == listOf("C") }
             val aNode = nodes.single { it.config.getOrNull(SemanticsProperties.ContentDescription) == listOf("A") }
+            // Rail order must match SPW: '0' at top, 'A'..'Z' in the middle, '#' at bottom.
+            check(zeroNode.boundsInRoot.top < aNode.boundsInRoot.top)
+            check(zNode.boundsInRoot.bottom <= hashNode.boundsInRoot.top + 0.5f)
             // Rail must stay strictly left of SPW's 11.dp scrollbar on Windows.
             val maxRight = 400f - 11f
             check(zNode.boundsInRoot.right <= maxRight) {
@@ -347,7 +379,7 @@ private suspend fun checkRailRenderingAndSmoothScroll() {
             val bNode = nodes.single { it.config.getOrNull(SemanticsProperties.ContentDescription) == listOf("B") }
             check(bNode.config.getOrNull(SemanticsActions.OnClick) == null) { "Missing letter B must not be clickable" }
 
-            // Click Z -> continuously and non-linearly scrolls from 0 to 43 without snapping or stalling.
+            // Click Z -> continuously and non-linearly scrolls from 0 to zIdx without snapping or stalling.
             val zCenter = zNode.boundsInRoot.center
             listScene.sendPointerEvent(PointerEventType.Press, zCenter)
             listScene.sendPointerEvent(PointerEventType.Release, zCenter)
@@ -356,20 +388,30 @@ private suspend fun checkRailRenderingAndSmoothScroll() {
                 nanos = pump(listScene, start = nanos)
                 downTrace += listStateRef.firstVisibleItemIndex
             }
-            check(downTrace.any { it in 1 until 43 }) { "Expected intermediate frames scrolling to Z, got ${downTrace.take(15)}" }
+            check(downTrace.any { it in 1 until zIdx }) { "Expected intermediate frames scrolling to Z, got ${downTrace.take(15)}" }
             check(downTrace.zipWithNext().all { (a, b) -> b >= a }) { "Scroll to Z was not monotonic: ${downTrace.take(30)}" }
             val firstQuarterDelta = downTrace[15] - downTrace[0]
             val lastQuarterDelta = downTrace.last() - downTrace[downTrace.size - 16]
             check(firstQuarterDelta > lastQuarterDelta) {
                 "Expected non-linear deceleration (early=$firstQuarterDelta, late=$lastQuarterDelta)"
             }
-            check(listStateRef.firstVisibleItemIndex == 43 && listStateRef.firstVisibleItemScrollOffset == 0) {
-                "Expected exact Z header landing (43, 0), got (${listStateRef.firstVisibleItemIndex}, ${listStateRef.firstVisibleItemScrollOffset})"
+            check(listStateRef.firstVisibleItemIndex == zIdx && listStateRef.firstVisibleItemScrollOffset == 0) {
+                "Expected exact Z header landing ($zIdx, 0), got (${listStateRef.firstVisibleItemIndex}, ${listStateRef.firstVisibleItemScrollOffset})"
             }
 
-            // Scroll deep inside M so M's stickyHeader (22) is pinned at offset 0, then click M.
-            // Must smoothly scroll UP to the true start of M (index 22, M-0 right beneath the header).
-            listStateRef.scrollToItem(32, 0)
+            // Click C -> scrolls smoothly up to C header right after A (no header overshoot).
+            val cCenter = cNode.boundsInRoot.center
+            listScene.sendPointerEvent(PointerEventType.Press, cCenter)
+            listScene.sendPointerEvent(PointerEventType.Release, cCenter)
+            repeat(120) { nanos = pump(listScene, start = nanos) }
+            val cFirstTrack = listStateRef.layoutInfo.visibleItemsInfo.firstOrNull { it.index == cIdx + 1 }
+            check(cFirstTrack != null && cFirstTrack.offset == 28) {
+                "Expected C-0 right under 28px header, got offset=${cFirstTrack?.offset}"
+            }
+
+            // Scroll deep inside M so M's stickyHeader (mIdx) is pinned at offset 0, then click M.
+            // Must smoothly scroll UP to the true start of M (mIdx, M-0 right beneath the header).
+            listStateRef.scrollToItem(mIdx + 10, 0)
             nanos = pump(listScene, start = nanos)
             val mCenter = mNode.boundsInRoot.center
             listScene.sendPointerEvent(PointerEventType.Press, mCenter)
@@ -380,13 +422,13 @@ private suspend fun checkRailRenderingAndSmoothScroll() {
                 val contentFirst = skipPinnedHeader(listStateRef.layoutInfo.visibleItemsInfo).firstOrNull()?.index ?: 0
                 mUpTrace += contentFirst
             }
-            check(mUpTrace.any { it in 24 until 32 }) { "Expected intermediate frames scrolling back to M start, got ${mUpTrace.take(15)}" }
-            val mFirstTrack = listStateRef.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 23 }
+            check(mUpTrace.any { it in (mIdx + 2) until (mIdx + 10) }) { "Expected intermediate frames scrolling back to M start, got ${mUpTrace.take(15)}" }
+            val mFirstTrack = listStateRef.layoutInfo.visibleItemsInfo.firstOrNull { it.index == mIdx + 1 }
             check(mFirstTrack != null && mFirstTrack.offset == 28) {
                 "Expected M-0 right under 28px header, got offset=${mFirstTrack?.offset}"
             }
 
-            // Click A -> continuously scrolls back up to A (index 1, offset 0).
+            // Click A -> continuously scrolls back up to A (right after '0' group, A-0 beneath 28px header).
             val aCenter = aNode.boundsInRoot.center
             listScene.sendPointerEvent(PointerEventType.Press, aCenter)
             listScene.sendPointerEvent(PointerEventType.Release, aCenter)
@@ -396,9 +438,9 @@ private suspend fun checkRailRenderingAndSmoothScroll() {
                 val contentFirst = skipPinnedHeader(listStateRef.layoutInfo.visibleItemsInfo).firstOrNull()?.index ?: 0
                 upTrace += contentFirst
             }
-            check(upTrace.any { it in 3 until 22 }) { "Expected intermediate frames scrolling to A, got ${upTrace.take(15)}" }
+            check(upTrace.any { it in (aIdx + 2) until mIdx }) { "Expected intermediate frames scrolling to A, got ${upTrace.take(15)}" }
             check(upTrace.zipWithNext().all { (a, b) -> b <= a }) { "Scroll to A was not monotonic: ${upTrace.take(30)}" }
-            val aFirstTrack = listStateRef.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 2 }
+            val aFirstTrack = listStateRef.layoutInfo.visibleItemsInfo.firstOrNull { it.index == aIdx + 1 }
             check(aFirstTrack != null && aFirstTrack.offset == 28) {
                 "Expected A-0 right under 28px header, got offset=${aFirstTrack?.offset}"
             }

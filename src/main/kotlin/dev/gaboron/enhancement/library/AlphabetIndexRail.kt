@@ -59,7 +59,8 @@ internal data class AlphabetIndexData(
     val bottomPadding: Dp,
 )
 
-private val ASCENDING_ALPHABET = listOf('#') + ('A'..'Z')
+// Match SPW's actual PinyinConverter + natural comparator order: digits ('0'), letters ('A'..'Z'), symbols ('#').
+private val ASCENDING_ALPHABET = listOf('0') + ('A'..'Z') + '#'
 private val DESCENDING_ALPHABET = ASCENDING_ALPHABET.asReversed()
 // Angular frequency omega = sqrt(stiffness) for SPW's critically damped Spring.StiffnessLow.
 // Clamping carried velocity to |v| <= omega * |remaining| guarantees zero overshoot.
@@ -143,18 +144,29 @@ internal suspend fun smoothScrollToIndex(
     state: LazyListState,
     targetIndex: Int,
     hasStickyHeaders: Boolean = false,
+    sectionIndices: Set<Int> = emptySet(),
 ) {
     val total = state.layoutInfo.totalItemsCount
     if (total <= 0) return
     val target = targetIndex.coerceIn(0, total - 1)
     var lastHeaderSize = 0
+    fun sampleHeaderSize(visible: List<LazyListItemInfo>) {
+        if (!hasStickyHeaders) return
+        val exact = visible.firstOrNull { it.index == target }
+        if (exact != null) {
+            lastHeaderSize = exact.size
+            return
+        }
+        if (lastHeaderSize == 0) {
+            val anyHeader = visible.firstOrNull { it.index in sectionIndices }
+                ?: if (visible.size >= 2 && visible[1].index > visible[0].index + 1) visible[0] else null
+            if (anyHeader != null) lastHeaderSize = anyHeader.size
+        }
+    }
     state.smoothScrollToTarget(
         visibleOffset = {
             val visible = state.layoutInfo.visibleItemsInfo
-            val headerItem = visible.firstOrNull { it.index == target }
-            if (headerItem != null && hasStickyHeaders) {
-                lastHeaderSize = headerItem.size
-            }
+            sampleHeaderSize(visible)
             targetOffsetForList(visible, target, hasStickyHeaders, lastHeaderSize)
         },
         estimateDelta = { estimateListDelta(state, target) },

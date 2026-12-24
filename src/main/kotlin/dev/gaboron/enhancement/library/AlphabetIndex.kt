@@ -236,13 +236,21 @@ internal class AlphabetIndex private constructor(
                 activeLetterForIndex(data.sections, firstVisible)
             }
         }
+        val sectionIndices = remember(data) { data.sections.mapTo(HashSet(data.sections.size)) { it.targetIndex } }
         with(boxScope) {
             AlphabetIndexRail(
                 data = data,
                 activeKey = activeKey,
                 onSelect = { targetIndex ->
                     jumpJob?.cancel()
-                    jumpJob = scope.launch { smoothScrollToIndex(listState, targetIndex, hasStickyHeaders = true) }
+                    jumpJob = scope.launch {
+                        smoothScrollToIndex(
+                            state = listState,
+                            targetIndex = targetIndex,
+                            hasStickyHeaders = true,
+                            sectionIndices = sectionIndices,
+                        )
+                    }
                 },
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
