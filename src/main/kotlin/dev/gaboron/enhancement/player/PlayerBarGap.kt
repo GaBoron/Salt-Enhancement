@@ -7,15 +7,25 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Composer
 import androidx.compose.runtime.CompositionLocal
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.currentComposer
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.dp
+import com.moriafly.salt.ui.SaltTheme
+import com.moriafly.salt.ui.Text
 import com.xuncorp.spw.workshop.api.hook.HookRegistrar
 import dev.gaboron.enhancement.ui.DesktopUi
 import dev.gaboron.enhancement.ui.Site
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import java.lang.invoke.MethodType
 import java.lang.reflect.Method
 
@@ -27,6 +37,19 @@ internal class PlayerBarGap private constructor(
 ) : AutoCloseable {
     private var hook: AutoCloseable? = null
     private var active by mutableStateOf(true)
+    var clickToOpen by mutableStateOf(true)
+    var showProgress by mutableStateOf(false)
+    private val progress by lazy {
+        try {
+            PlaybackProgress()
+        } catch (failure: Exception) {
+            warnProgressUnavailable(failure)
+            null
+        } catch (failure: LinkageError) {
+            warnProgressUnavailable(failure)
+            null
+        }
+    }
 
     fun install(registrar: HookRegistrar) {
         hook = registrar.replaceComposable(
@@ -35,18 +58,27 @@ internal class PlayerBarGap private constructor(
     }
 
     @Composable
+    @Suppress("UNCHECKED_CAST")
     internal fun TrailingContent(args: List<Any?>) {
         val modifier = args[1] as Modifier
-        if (!active) {
+        if (!active || (!clickToOpen && !showProgress)) {
             Menu(args[0], modifier)
             return
         }
         val current = navigator.current
         Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-            val gap = Modifier.weight(1f).fillMaxHeight()
-            Spacer(gap.clickable(interactionSource = null, indication = null, onClickLabel = "打开播放页") {
-                if (active) toggle.invoke(null, sheet.invoke(current), current)
-            })
+            val gap = Modifier.weight(1f).fillMaxHeight().let { base ->
+                if (clickToOpen) {
+                    base.clickable(interactionSource = null, indication = null, onClickLabel = "打开播放页") {
+                        if (active && clickToOpen) toggle.invoke(null, sheet.invoke(current), current)
+                    }
+                } else {
+                    base
+                }
+            }
+            Box(gap, contentAlignment = Alignment.CenterEnd) {
+                if (showProgress) ProgressLabel(args[0] as () -> Float)
+            }
             // Leave the buttons and end padding at their natural width. The menu's own
             // weighted spacer shrinks to zero, so only its former space handles clicks.
             Menu(args[0], Modifier.width(IntrinsicSize.Max))
@@ -54,12 +86,51 @@ internal class PlayerBarGap private constructor(
     }
 
     @Composable
+    private fun ProgressLabel(controlsAlpha: () -> Float) {
+        val source = progress ?: return
+        val track by source.media.collectAsState()
+        if (track == null) return
+        val text by remember(source) {
+            source.updates.map { readBarProgress(source, it) }.distinctUntilChanged()
+        }.collectAsState(remember(source) { readBarProgress(source, source.updates.value) })
+        val label = text ?: return
+        val style = SaltTheme.textStyles.sub.copy(fontFeatureSettings = "tnum")
+        Text(
+            text = label,
+            modifier = Modifier
+                .graphicsLayer { alpha = controlsAlpha() }
+                .layout { measurable, constraints ->
+                    // Hide cleanly when the bar narrows instead of wrapping or crowding the buttons.
+                    val placeable = measurable.measure(
+                        constraints.copy(minWidth = 0, maxWidth = Constraints.Infinity)
+                    )
+                    if (placeable.width <= constraints.maxWidth) {
+                        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                    } else {
+                        layout(0, 0) {}
+                    }
+                }
+                .padding(horizontal = 8.dp),
+            color = SaltTheme.colors.subText,
+            style = style,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+
+    @Composable
     private fun Menu(alpha: Any?, modifier: Modifier) {
         site.method.invoke(null, alpha, modifier, currentComposer, 0, 0)
     }
 
+    private fun warnProgressUnavailable(error: Throwable) {
+        System.getLogger(javaClass.name).log(System.Logger.Level.WARNING, "无法读取播放进度", error)
+    }
+
     override fun close() {
         active = false
+        clickToOpen = false
+        showProgress = false
         val handle = hook ?: return
         hook = null
         runCatching { handle.close() }.onFailure {
@@ -95,4 +166,26 @@ internal fun playerBarMenu(host: Class<*>): Site = with(DesktopUi(host, "player.
     )
     check(menu.parameterTypes.toList() == parameters && menu.returnType == Void.TYPE)
     Site(menu, marked("MiniPlayer").owner().replace('/', '.'))
+}
+
+private fun readBarProgress(source: PlaybackProgress, sample: Any?): String? {
+    if (sample == null) return null
+    val (position, duration) = source.read(sample)
+    return formatBarProgress(position, duration)
+}
+
+internal fun formatBarProgress(positionMs: Long, durationMs: Long): String? {
+    if (durationMs <= 0L || positionMs < 0L) return null
+    val clamped = positionMs.coerceAtMost(durationMs)
+    val showHours = durationMs >= 3_600_000L
+    return "${formatBarClock(clamped, showHours)} / ${formatBarClock(durationMs, showHours)}"
+}
+
+private fun formatBarClock(ms: Long, showHours: Boolean): String {
+    val totalSeconds = ms / 1000L
+    val seconds = (totalSeconds % 60L).toString().padStart(2, '0')
+    val minutes = ((totalSeconds / 60L) % 60L).toString().padStart(2, '0')
+    if (!showHours) return "$minutes:$seconds"
+    val hours = (totalSeconds / 3600L).toString().padStart(2, '0')
+    return "$hours:$minutes:$seconds"
 }

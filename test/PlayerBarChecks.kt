@@ -1,10 +1,17 @@
-@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@file:OptIn(
+    androidx.compose.ui.ExperimentalComposeUiApi::class,
+    com.xuncorp.spw.workshop.api.UnstableSpwWorkshopApi::class
+)
 
 package dev.gaboron.enhancement.player
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ProvidedValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
@@ -13,14 +20,21 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import com.xuncorp.spw.workshop.api.Channel
+import com.xuncorp.spw.workshop.api.PluginContext
 import com.xuncorp.spw.workshop.api.WorkshopApi
+import dev.gaboron.enhancement.EnhancementPlugin
 import dev.gaboron.enhancement.ui.DesktopUi
 import dev.gaboron.enhancement.ui.TestNavigation
+import dev.gaboron.enhancement.ui.TestPluginSettings
+import dev.gaboron.enhancement.ui.TestUiRegistrar
 import dev.gaboron.enhancement.ui.checkWorkshopSites
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import org.jetbrains.skia.Bitmap
 import java.lang.reflect.Proxy
 import kotlin.math.roundToInt
 
@@ -36,14 +50,153 @@ fun main() = runBlocking {
         events.collect { requests += (it as Enum<*>).name }
     }
     try {
+        checkBarProgressFormat()
         checkMenu(navigation, requests, width = 320, density = 1f)
         checkMenu(navigation, requests, width = 200, density = 1.25f)
+        checkBarProgress(navigation, requests)
         checkPlayerBarText(navigation, menuViewModelOwner(), scale = 1f)
         checkPlayerBarText(navigation, menuViewModelOwner(), scale = 1.25f)
+        checkBarGapSetting()
         checkBarLyricsSetting()
     } finally {
         collector.cancel()
     }
+}
+
+private fun checkBarProgressFormat() {
+    check(formatBarProgress(0, 0) == null)
+    check(formatBarProgress(1000, -500) == null)
+    check(formatBarProgress(-1, 225_000) == null)
+    check(formatBarProgress(0, 225_000) == "00:00 / 03:45")
+    check(formatBarProgress(83_900, 225_000) == "01:23 / 03:45")
+    check(formatBarProgress(230_000, 225_000) == "03:45 / 03:45")
+    check(formatBarProgress(5_000, 3_600_000) == "00:00:05 / 01:00:00")
+    check(formatBarProgress(3_723_000, 5_400_000) == "01:02:03 / 01:30:00")
+}
+
+private suspend fun checkBarProgress(navigation: TestNavigation, requests: List<String>) {
+    val gap = PlayerBarGap.resolve(WorkshopApi::class.java)
+    gap.clickToOpen = false
+    gap.showProgress = true
+    val player = LocalPlayer()
+    val progress = PlaybackProgress()
+    val owner = menuViewModelOwner()
+    var width by mutableIntStateOf(320)
+    var controlsAlpha by mutableFloatStateOf(1f)
+    val height = 56
+    val scene = ImageComposeScene(320, height, Density(1f)) {
+        CompositionLocalProvider(navigation.local provides navigation.navigator, owner) {
+            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.width(width.dp).fillMaxHeight()) {
+                    Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                        gap.TrailingContent(listOf({ controlsAlpha }, Modifier.weight(1f)))
+                    }
+                }
+            }
+        }
+    }
+    fun texts(areaWidth: Int): List<String> {
+        repeat(3) { scene.render().close() }
+        return scene.semanticsOwners.single().getAllSemanticsNodes(mergingEnabled = false)
+            .filter { it.boundsInRoot.left < areaWidth }
+            .mapNotNull { it.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { s -> s.text } }
+    }
+    fun gapInkCount(areaWidth: Int): Int = scene.render().use { image ->
+        Bitmap.makeFromImage(image).use { bmp ->
+            var count = 0
+            for (y in 0 until height) for (x in 0 until areaWidth) {
+                if (bmp.getColor(x, y) ushr 24 > 10) count++
+            }
+            count
+        }
+    }
+    suspend fun click(x: Float) {
+        val point = Offset(x, height / 2f)
+        scene.sendPointerEvent(
+            PointerEventType.Press, point,
+            buttons = PointerButtons(isPrimaryPressed = true), button = PointerButton.Primary
+        )
+        scene.sendPointerEvent(PointerEventType.Release, point, buttons = PointerButtons(), button = PointerButton.Primary)
+        yield()
+    }
+    suspend fun publish(id: String, position: Long, duration: Long) {
+        player.publish(id, position, duration, playing = true)
+        withTimeout(3000) { while (!player.current(id, position, duration)) delay(5) }
+    }
+    val before = requests.size
+    try {
+        val gapWidth = 320 - (3 * 48 + 8)
+        loadTrack(null)
+        check(texts(gapWidth).isEmpty() && gapInkCount(gapWidth) == 0) { "Progress shown without a track" }
+        publish("p1", 0, 0)
+        check(texts(gapWidth).isEmpty() && gapInkCount(gapWidth) == 0) { "Progress shown with unknown duration" }
+        publish("p1", 83_000, 225_000)
+        check(texts(gapWidth) == listOf("01:23 / 03:45")) { "Unexpected progress text: ${texts(gapWidth)}" }
+        val visibleInk = gapInkCount(gapWidth)
+        check(visibleInk > 20) { "Progress text was not drawn" }
+        publish("p1", 84_500, 225_000)
+        check(texts(gapWidth) == listOf("01:24 / 03:45"))
+        click(gapWidth - 30f)
+        check(requests.size == before) { "Opened player when clickToOpen was false" }
+
+        gap.clickToOpen = true
+        repeat(3) { scene.render().close() }
+        click(gapWidth - 30f)
+        check(requests.drop(before) == listOf("Expand")) { "Clicking progress did not open player" }
+        check(texts(gapWidth) == listOf("01:24 / 03:45"))
+
+        publish("p2", 3_723_000, 5_400_000)
+        check(texts(gapWidth) == listOf("01:02:03 / 01:30:00"))
+
+        controlsAlpha = 0f
+        repeat(3) { scene.render().close() }
+        check(gapInkCount(gapWidth) == 0) { "Progress did not fade out with controls" }
+
+        controlsAlpha = 1f
+        width = 200
+        repeat(3) { scene.render().close() }
+        check(gapInkCount(200 - (3 * 48 + 8)) == 0) { "Progress did not hide at narrow width" }
+
+        width = 320
+        repeat(3) { scene.render().close() }
+        check(gapInkCount(gapWidth) > 20) { "Progress did not reappear after widening" }
+
+        player.clear()
+        withTimeout(3000) { while (progress.media.value != null) delay(5) }
+        check(texts(gapWidth).isEmpty() && gapInkCount(gapWidth) == 0) { "Progress remained after clearing track" }
+        println("Player bar progress formatting, updates, click handling, fade, narrow hide and clear passed")
+    } finally {
+        gap.close()
+        player.clear()
+        withTimeout(3000) { while (progress.media.value != null) delay(5) }
+        scene.close()
+    }
+}
+
+private fun checkBarGapSetting() {
+    val menu = playerBarMenu(WorkshopApi::class.java)
+    val hooks = TestUiRegistrar(setOf(menu), emptySet())
+    val settings = TestPluginSettings(hooks)
+    WorkshopApi.instance = settings
+    val plugin = EnhancementPlugin(PluginContext("test.gap", "1", ".", "1.20.0", Channel.Steam))
+    plugin.start()
+    try {
+        check(hooks.registered.isEmpty())
+        settings.change("player_bar_progress" to true)
+        val installed = hooks.registered.getValue(menu)
+        check(settings.permissionChecks > 0)
+        settings.change("player_bar_progress" to true, "player_bar_right_gap" to true)
+        check(hooks.registered[menu] === installed)
+        settings.change("player_bar_right_gap" to true)
+        check(hooks.registered[menu] === installed)
+        settings.change()
+        check(hooks.registered.isEmpty())
+        settings.change("player_bar_progress" to true)
+        check(hooks.registered.keys == setOf(menu))
+    } finally {
+        plugin.stop()
+    }
+    check(hooks.registered.isEmpty())
 }
 
 private suspend fun checkMenu(navigation: TestNavigation, requests: List<String>, width: Int, density: Float) {

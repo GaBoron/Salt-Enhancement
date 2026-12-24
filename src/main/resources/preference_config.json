@@ -114,6 +114,13 @@
       "preferences": [
         {
           "type": "switch",
+          "key": "player_bar_progress",
+          "title": "在播放条右侧显示歌曲进度",
+          "summary": "在播放条右侧空白处显示当前时间与总时长（如 01:23 / 03:45）。可单独开启，也可与「点击播放条右侧空白打开播放页」配合使用。窗口过窄或无曲目时自动隐藏。需要 Hook 权限。",
+          "default_value": false
+        },
+        {
+          "type": "switch",
           "key": "player_bar_lyrics",
           "title": "在播放控件中显示歌词",
           "summary": "第一行显示当前歌词，第二行显示「歌名 - 歌手」。打开歌词页或没有当前歌词时恢复原样。需要 Hook 权限。",

@@ -87,6 +87,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         val compact = config.get("compact_sidebar", false)
         val lineIcons = config.get("sidebar_line_icons", false)
         val rightGap = config.get("player_bar_right_gap", false)
+        val showBarProgress = config.get("player_bar_progress", false)
         val showBarLyrics = config.get("player_bar_lyrics", false)
         val shuffle = config.get("show_shuffle_order", false)
         val smooth = config.get("smooth_progress", false)
@@ -99,7 +100,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         val showSmtcLyrics = config.get("smtc_lyrics", false)
         val awake = config.get("player_keep_awake", false)
         val checkUpdates = pluginContext.spwChannel == Channel.MS && config.get("check_plugin_updates", false)
-        val needsHook = compact || lineIcons || rightGap || shuffle || smooth || showBarLyrics ||
+        val needsHook = compact || lineIcons || rightGap || showBarProgress || shuffle || smooth || showBarLyrics ||
             textMode != PlayerBarTextMode.Native || showDevices || copyFormats || showSmtcLyrics ||
             awake || checkUpdates || formats.extensions.isNotEmpty()
         val canHook = !needsHook || WorkshopApi.manager.isPermissionGranted(PluginPermission.CLASS_TRANSFORM)
@@ -122,7 +123,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             return
         }
         configureKeepAwake(awake)
-        configurePlayerBar(rightGap)
+        configurePlayerBar(rightGap, showBarProgress)
         configurePlayerBarText(textMode, showBarLyrics)
         configureShuffleQueue(shuffle)
         configureSmoothProgress(smooth)
@@ -222,18 +223,22 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         audio = null
     }
 
-    private fun configurePlayerBar(enabled: Boolean) {
-        if (!enabled) {
+    private fun configurePlayerBar(clickToOpen: Boolean, showProgress: Boolean) {
+        if (!clickToOpen && !showProgress) {
             removePlayerBar()
             return
         }
-        if (playerBar != null) return
         try {
-            playerBar = PlayerBarGap.resolve(WorkshopApi::class.java).also { it.install(WorkshopApi.hookRegistrar) }
+            val current = playerBar ?: PlayerBarGap.resolve(WorkshopApi::class.java).also {
+                it.install(WorkshopApi.hookRegistrar)
+            }
+            current.clickToOpen = clickToOpen
+            current.showProgress = showProgress
+            playerBar = current
         } catch (failure: Exception) {
-            reportUnavailable("播放条右侧跳转", failure)
+            reportUnavailable("播放条右侧区域", failure)
         } catch (failure: LinkageError) {
-            reportUnavailable("播放条右侧跳转", failure)
+            reportUnavailable("播放条右侧区域", failure)
         }
     }
 
