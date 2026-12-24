@@ -2,11 +2,7 @@
 
 Salt Enhancement 是 Salt Player for Windows（SPW）的增强插件。
 
-[![安装与权限](docs/badges/install.svg)](#安装与权限)
-[![功能索引](docs/badges/features.svg)](#功能索引)
-[![贡献指南](docs/badges/contributing.svg)](CONTRIBUTING.md)
-[![MIT 许可证](docs/badges/license.svg)](LICENSE)
-[![第三方声明](docs/badges/notices.svg)](THIRD_PARTY_NOTICES.md)
+[![最新版本](docs/badges/release.svg)](https://github.com/GaBoron/Salt-Enhancement/releases/latest) [![安装与权限](docs/badges/install-permissions.svg)](#安装与权限) [![功能索引](docs/badges/features.svg)](#功能索引) [![命令行](docs/badges/cli.svg)](docs/cli.md) [![贡献指南](docs/badges/contributing.svg)](CONTRIBUTING.md) [![MIT 许可证](docs/badges/mit.svg)](LICENSE) [![第三方声明](docs/badges/notices.svg)](THIRD_PARTY_NOTICES.md)
 
 ## 安装与权限
 
