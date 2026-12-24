@@ -1,4 +1,7 @@
-@file:OptIn(com.xuncorp.spw.workshop.api.UnstableSpwWorkshopApi::class)
+@file:OptIn(
+    com.xuncorp.spw.workshop.api.UnstableSpwWorkshopApi::class,
+    androidx.compose.runtime.InternalComposeApi::class,
+)
 
 package dev.gaboron.enhancement.player
 
@@ -7,6 +10,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Composer
 import androidx.compose.runtime.CompositionLocal
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.currentComposer
 import androidx.compose.runtime.getValue
@@ -16,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutInfo
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -35,8 +41,10 @@ internal class PlayerBarGap private constructor(
     private val sheet: Method,
     private val toggle: Method,
     private val capsule: Pair<CompositionLocal<Any>, Method>?,
+    internal val expandedTime: Site?,
+    private val uiArtist: Method?,
 ) : AutoCloseable {
-    private var hook: AutoCloseable? = null
+    private val handles = mutableListOf<AutoCloseable>()
     private var active by mutableStateOf(true)
     var clickToOpen by mutableStateOf(true)
     var showProgress by mutableStateOf(false)
@@ -53,10 +61,43 @@ internal class PlayerBarGap private constructor(
     }
 
     fun install(registrar: HookRegistrar) {
-        hook = registrar.replaceComposable(
-            site.method.declaringClass.name, site.method.name, site.caller, site.parameters, 50
-        ) { TrailingContent(it.arguments) }
+        try {
+            handles += registrar.replaceComposable(
+                site.method.declaringClass.name, site.method.name, site.caller, site.parameters, 50
+            ) { TrailingContent(it.arguments) }
+            if (expandedTime != null) {
+                handles += registrar.afterComposable(
+                    expandedTime.method.declaringClass.name,
+                    expandedTime.method.name,
+                    expandedTime.caller,
+                    expandedTime.parameters,
+                    50
+                ) { ExpandedArtist() }
+            }
+        } catch (failure: Throwable) {
+            close()
+            throw failure
+        }
     }
+
+    @Composable
+    internal fun ExpandedArtist() {
+        val source = progress ?: return
+        val track by source.media.collectAsState()
+        val display = remember { ExpandedTimeArtist() }
+        val item = track
+        val artist = if (active && showProgress && item != null) {
+            PlayerLyrics.artist(item).ifBlank { localizedArtist(item) }
+        } else null
+        // afterComposable runs right after MiniTimeText inside Expand's Column.
+        currentComposer.apply<ExpandedTimeArtist, Any>(display) { it.column = this as? LayoutInfo }
+        SideEffect { display.apply(artist) }
+        DisposableEffect(display) { onDispose { display.clear() } }
+    }
+
+    @Composable
+    private fun localizedArtist(item: Any): String =
+        uiArtist?.invoke(null, item, currentComposer, 0) as? String ?: ""
 
     @Composable
     @Suppress("UNCHECKED_CAST")
@@ -139,11 +180,12 @@ internal class PlayerBarGap private constructor(
         active = false
         clickToOpen = false
         showProgress = false
-        val handle = hook ?: return
-        hook = null
-        runCatching { handle.close() }.onFailure {
-            System.getLogger(javaClass.name).log(System.Logger.Level.WARNING, "无法移除播放条 Hook", it)
+        for (handle in handles.asReversed()) {
+            runCatching { handle.close() }.onFailure {
+                System.getLogger(javaClass.name).log(System.Logger.Level.WARNING, "无法移除播放条 Hook", it)
+            }
         }
+        handles.clear()
     }
 
     companion object {
@@ -161,10 +203,41 @@ internal class PlayerBarGap private constructor(
                 }.target()
                 val local = surface.calls().single { it.name().equalsString("getLocalNavigator") }.target()
                 @Suppress("UNCHECKED_CAST")
+                val artistMethod = resolveUiArtist(host)
                 PlayerBarGap(
-                    menuSite, local.invoke(null) as CompositionLocal<Any>, sheet, toggle, resolveCapsule(host)
+                    menuSite,
+                    local.invoke(null) as CompositionLocal<Any>,
+                    sheet,
+                    toggle,
+                    resolveCapsule(host),
+                    resolveExpandedTime(host),
+                    artistMethod,
                 )
             }
+        }
+
+        private fun resolveExpandedTime(host: Class<*>): Site? = try {
+            playerBarExpandedTime(host)
+        } catch (failure: Exception) {
+            warnExpandedUnavailable(failure)
+            null
+        } catch (failure: LinkageError) {
+            warnExpandedUnavailable(failure)
+            null
+        }
+
+        private fun resolveUiArtist(host: Class<*>): Method? = try {
+            val itemType = host.classLoader.loadClass("com.xuncorp.pisces.PiscesMediaItem")
+            host.classLoader.loadClass("com.xuncorp.voxzen.util.PiscesUtilKt")
+                .getMethod("getUiArtist", itemType, Composer::class.java, Int::class.java)
+        } catch (_: ReflectiveOperationException) {
+            null
+        }
+
+        private fun warnExpandedUnavailable(error: Throwable) {
+            System.getLogger(PlayerBarGap::class.java.name).log(
+                System.Logger.Level.WARNING, "无法解析播放页左侧进度文字入口，展开时保持宿主默认显示", error
+            )
         }
 
         @Suppress("UNCHECKED_CAST")
@@ -205,6 +278,15 @@ internal fun playerBarMenu(host: Class<*>): Site = with(DesktopUi(host, "player.
     Site(menu, marked("MiniPlayer").owner().replace('/', '.'))
 }
 
+internal fun playerBarExpandedTime(host: Class<*>): Site = with(DesktopUi(host, "player.mini")) {
+    val timeText = marked("MiniTimeText").target().also {
+        check(java.lang.reflect.Modifier.isStatic(it.modifiers) && it.returnType == Void.TYPE)
+        check(it.parameterTypes.toList() == listOf(Modifier::class.java, Composer::class.java, Int::class.java, Int::class.java))
+    }
+    val coverOwner = marked("MiniPlayerCoverItem").owner().replace('/', '.')
+    Site(timeText, coverOwner)
+}
+
 private fun readBarProgress(source: PlaybackProgress, sample: Any?): String? {
     if (sample == null) return null
     val (position, duration) = source.read(sample)
@@ -225,4 +307,62 @@ private fun formatBarClock(ms: Long, showHours: Boolean): String {
     if (!showHours) return "$minutes:$seconds"
     val hours = (totalSeconds / 3600L).toString().padStart(2, '0')
     return "$hours:$minutes:$seconds"
+}
+
+// Reuse MiniTimeText's first text slot for the artist and collapse its separator and duration.
+// Using afterComposable avoids Workshop's nonzero default-mask restriction on replaceComposable.
+private class ExpandedTimeArtist {
+    private val nodes = PlayerBarNodes()
+    private val substitution = BarTextSubstitution()
+    private var primary: LayoutInfo? = null
+    private val hidden = mutableListOf<HiddenNode>()
+    var column: LayoutInfo? = null
+
+    fun apply(artist: String?): Unit = with(nodes) {
+        if (artist == null) return clear()
+        val row = column?.takeIf { it.isAttached }?.childrenInfo?.lastOrNull() ?: return
+        val children = row.childrenInfo
+        if (children.size != 5 || !children.first().hasText) return clear()
+        val first = children.first()
+        if (primary !== first) {
+            clear()
+            primary = first
+        }
+        substitution.show(first.config, artist)
+        val siblings = children.drop(1)
+        if (hidden.size != siblings.size || hidden.zip(siblings).any { (saved, node) -> saved.node !== node }) {
+            restoreHidden()
+            for (node in siblings) {
+                val original = node.modifier
+                val applied = HIDE_LAYOUT.then(original)
+                node.modifier = applied
+                hidden += HiddenNode(node, original, applied)
+            }
+        }
+    }
+
+    fun clear(): Unit = with(nodes) {
+        val node = primary
+        if (node != null && node.isAttached && !node.isDeactivated && substitution.active) {
+            substitution.show(node.config, null)
+        }
+        substitution.forget()
+        primary = null
+        restoreHidden()
+    }
+
+    private fun restoreHidden(): Unit = with(nodes) {
+        for (saved in hidden) {
+            if (saved.node.isAttached && !saved.node.isDeactivated && saved.node.modifier === saved.applied) {
+                saved.node.modifier = saved.original
+            }
+        }
+        hidden.clear()
+    }
+
+    private class HiddenNode(val node: LayoutInfo, val original: Modifier, val applied: Modifier)
+
+    private companion object {
+        val HIDE_LAYOUT: Modifier = Modifier.layout { _, _ -> layout(0, 0) {} }
+    }
 }

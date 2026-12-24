@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.ProvidedValue
+import androidx.compose.runtime.currentComposer
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -56,6 +57,7 @@ fun main() = runBlocking {
         checkMenu(navigation, requests, width = 320, density = 1f)
         checkMenu(navigation, requests, width = 200, density = 1.25f)
         checkBarProgress(navigation, requests)
+        checkBarExpandedArtist()
         checkPlayerBarText(navigation, menuViewModelOwner(), scale = 1f)
         checkPlayerBarText(navigation, menuViewModelOwner(), scale = 1.25f)
         checkBarGapSetting()
@@ -211,9 +213,93 @@ private suspend fun checkBarProgress(navigation: TestNavigation, requests: List<
     }
 }
 
+@Suppress("UNCHECKED_CAST")
+private suspend fun checkBarExpandedArtist() {
+    val gap = PlayerBarGap.resolve(WorkshopApi::class.java)
+    val timeSite = checkNotNull(gap.expandedTime) { "Expanded time text entry not resolved" }
+    checkWorkshopSites(gap.site, after = listOf(timeSite))
+    val progress = PlaybackProgress()
+    val monitorType = Class.forName("com.xuncorp.voxzen.service.PlaybackMonitor")
+    val monitor = monitorType.getField("INSTANCE").get(null)
+    val updateRemote = monitorType.methods.single { it.name.startsWith("updateRemotePlayback") }
+    val remoteCtor = updateRemote.parameterTypes.single().constructors.single { it.parameterCount == 6 }
+    val itemCtor = Class.forName("com.xuncorp.pisces.PiscesMediaItem").constructors.single()
+    val progressType = remoteCtor.parameterTypes[1]
+    val progressCtor = progressType.getConstructor(Long::class.java, Long::class.java)
+    suspend fun emitTrack(id: String, title: String, artist: String, position: Long, duration: Long) {
+        val item = itemCtor.newInstance(id, title, artist, "album", "path", "cover")
+        val sample = progressCtor.newInstance(position, duration)
+        updateRemote.invoke(monitor, remoteCtor.newInstance(item, sample, false, false, 1f, null))
+        withTimeout(3000) {
+            while (progress.media.value !== item || progress.read() != (position to duration)) delay(5)
+        }
+    }
+    emitTrack("exp1", "菊花台", "周杰伦", 11_000, 293_000)
+    gap.showProgress = true
+    val scene = ImageComposeScene(280, 48, Density(1f)) {
+        Column(Modifier.fillMaxWidth()) {
+            timeSite.method.invoke(null, Modifier, currentComposer, 0, 1)
+            gap.ExpandedArtist()
+        }
+    }
+    fun rendered(): Pair<List<String>, Int> {
+        repeat(3) { scene.render().close() }
+        val texts = scene.semanticsOwners.single().getAllSemanticsNodes(mergingEnabled = false)
+            .mapNotNull { node ->
+                val cfg = node.config
+                val shown = if (cfg.getOrNull(SemanticsProperties.IsShowingTextSubstitution) == true) {
+                    cfg.getOrNull(SemanticsProperties.TextSubstitution)?.text
+                } else {
+                    cfg.getOrNull(SemanticsProperties.Text)?.joinToString("") { s -> s.text }
+                }
+                shown?.takeIf { it.isNotEmpty() }
+            }
+        val rightEdge = scene.render().use { image ->
+            Bitmap.makeFromImage(image).use { bmp ->
+                (279 downTo 0).firstOrNull { x -> (0 until 48).any { y -> bmp.getColor(x, y) ushr 24 > 30 } } ?: -1
+            }
+        }
+        return texts to rightEdge
+    }
+    try {
+        val (initialTexts, initialWidth) = rendered()
+        check(initialTexts.firstOrNull() == "周杰伦") { "Expected artist substituted, got $initialTexts" }
+        check(initialWidth > 0) { "Artist was not drawn" }
+
+        emitTrack("exp1", "菊花台", "周杰伦", 12_000, 293_000)
+        val (tickTexts, tickWidth) = rendered()
+        check(tickTexts.firstOrNull() == "周杰伦" && tickWidth == initialWidth) {
+            "Artist changed or siblings reappeared on progress tick: texts=$tickTexts, width=$tickWidth vs $initialWidth"
+        }
+
+        gap.showProgress = false
+        val (nativeTexts, nativeWidth) = rendered()
+        check(nativeTexts == listOf("00:12", "/", "04:53") && nativeWidth != initialWidth) {
+            "Expected native time text when showProgress=false, got texts=$nativeTexts, width=$nativeWidth"
+        }
+
+        gap.showProgress = true
+        emitTrack("exp2", "新歌", "方文山", 12_000, 293_000)
+        val (switchedTexts, _) = rendered()
+        check(switchedTexts.firstOrNull() == "方文山") { "Expected updated artist, got $switchedTexts" }
+
+        gap.close()
+        val (closedTexts, _) = rendered()
+        check(closedTexts == listOf("00:12", "/", "04:53")) {
+            "Native time text not restored on close: $closedTexts"
+        }
+        println("Expanded player bar artist preservation, ticks, switch and restore passed")
+    } finally {
+        gap.close()
+        loadTrack(null)
+        scene.close()
+    }
+}
+
 private fun checkBarGapSetting() {
     val menu = playerBarMenu(WorkshopApi::class.java)
-    val hooks = TestUiRegistrar(setOf(menu), emptySet())
+    val timeText = playerBarExpandedTime(WorkshopApi::class.java)
+    val hooks = TestUiRegistrar(setOf(menu), setOf(timeText))
     val settings = TestPluginSettings(hooks)
     WorkshopApi.instance = settings
     val plugin = EnhancementPlugin(PluginContext("test.gap", "1", ".", "1.20.0", Channel.Steam))
@@ -222,15 +308,16 @@ private fun checkBarGapSetting() {
         check(hooks.registered.isEmpty())
         settings.change("player_bar_progress" to true)
         val installed = hooks.registered.getValue(menu)
+        val installedTime = hooks.registered.getValue(timeText)
         check(settings.permissionChecks > 0)
         settings.change("player_bar_progress" to true, "player_bar_right_gap" to true)
-        check(hooks.registered[menu] === installed)
+        check(hooks.registered[menu] === installed && hooks.registered[timeText] === installedTime)
         settings.change("player_bar_right_gap" to true)
-        check(hooks.registered[menu] === installed)
+        check(hooks.registered[menu] === installed && hooks.registered[timeText] === installedTime)
         settings.change()
         check(hooks.registered.isEmpty())
         settings.change("player_bar_progress" to true)
-        check(hooks.registered.keys == setOf(menu))
+        check(hooks.registered.keys == setOf(menu, timeText))
     } finally {
         plugin.stop()
     }

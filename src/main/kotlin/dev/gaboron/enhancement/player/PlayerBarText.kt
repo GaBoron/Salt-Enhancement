@@ -215,7 +215,7 @@ private fun Modifier.expandText(expansion: TextExpansion, label: Decoration): Mo
     }
 }
 
-private class PlayerBarNodes {
+internal class PlayerBarNodes {
     private val type = Modifier::class.java.classLoader.loadClass("androidx.compose.ui.node.LayoutNode")
     private val children = type.getMethod("getChildrenInfo")
     private val semantics = type.getMethod("getSemanticsConfiguration")
