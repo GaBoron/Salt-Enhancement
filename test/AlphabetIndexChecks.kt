@@ -309,17 +309,34 @@ private suspend fun checkRailRenderingAndSmoothScroll() {
             val bNode = nodes.single { it.config.getOrNull(SemanticsProperties.ContentDescription) == listOf("B") }
             check(bNode.config.getOrNull(SemanticsActions.OnClick) == null) { "Missing letter B must not be clickable" }
 
-            // Click Z -> smoothScrollToIndex lands at Z section (index 43).
+            // Click Z -> continuously and non-linearly scrolls from 0 to 43 without snapping first.
             val zCenter = zNode.boundsInRoot.center
             listScene.sendPointerEvent(PointerEventType.Press, zCenter)
             listScene.sendPointerEvent(PointerEventType.Release, zCenter)
-            repeat(120) { nanos = pump(listScene, start = nanos) }
+            val downTrace = mutableListOf<Int>()
+            repeat(120) {
+                nanos = pump(listScene, start = nanos)
+                downTrace += capturedListFirst()
+            }
+            check(downTrace.any { it in 1 until 43 }) { "Expected intermediate frames scrolling to Z, got ${downTrace.take(15)}" }
+            check(downTrace.zipWithNext().all { (a, b) -> b >= a }) { "Scroll to Z was not monotonic: ${downTrace.take(30)}" }
+            val firstQuarterDelta = downTrace[15] - downTrace[0]
+            val lastQuarterDelta = downTrace.last() - downTrace[downTrace.size - 16]
+            check(firstQuarterDelta > lastQuarterDelta) {
+                "Expected non-linear deceleration (early=$firstQuarterDelta, late=$lastQuarterDelta)"
+            }
             check(capturedListFirst() == 43) { "Expected Z target index 43, got ${capturedListFirst()}" }
-            // Click A -> smoothScrollToIndex scrolls back up to A (index 1).
+            // Click A -> continuously scrolls back up from 43 to 1.
             val aCenter = aNode.boundsInRoot.center
             listScene.sendPointerEvent(PointerEventType.Press, aCenter)
             listScene.sendPointerEvent(PointerEventType.Release, aCenter)
-            repeat(120) { nanos = pump(listScene, start = nanos) }
+            val upTrace = mutableListOf<Int>()
+            repeat(120) {
+                nanos = pump(listScene, start = nanos)
+                upTrace += capturedListFirst()
+            }
+            check(upTrace.any { it in 2 until 43 }) { "Expected intermediate frames scrolling to A, got ${upTrace.take(15)}" }
+            check(upTrace.zipWithNext().all { (a, b) -> b <= a }) { "Scroll to A was not monotonic: ${upTrace.take(30)}" }
             check(capturedListFirst() == 1) { "Expected A target index 1, got ${capturedListFirst()}" }
         } finally {
             listScene.close()
@@ -351,12 +368,26 @@ private suspend fun checkRailRenderingAndSmoothScroll() {
             val mCenter = mNode.boundsInRoot.center
             gridScene.sendPointerEvent(PointerEventType.Press, mCenter)
             gridScene.sendPointerEvent(PointerEventType.Release, mCenter)
-            repeat(120) { gridScene.render(gridNanos).close(); gridNanos += 16_000_000L }
+            val gridDown = mutableListOf<Int>()
+            repeat(120) {
+                gridScene.render(gridNanos).close()
+                gridNanos += 16_000_000L
+                gridDown += capturedGridFirst()
+            }
+            check(gridDown.any { it in 1 until 30 }) { "Expected intermediate grid frames to M, got ${gridDown.take(15)}" }
+            check(gridDown.zipWithNext().all { (a, b) -> b >= a }) { "Grid scroll to M was not monotonic: ${gridDown.take(30)}" }
             check(capturedGridFirst() == 30) { "Expected M target index 30, got ${capturedGridFirst()}" }
             val aCenter = aNode.boundsInRoot.center
             gridScene.sendPointerEvent(PointerEventType.Press, aCenter)
             gridScene.sendPointerEvent(PointerEventType.Release, aCenter)
-            repeat(120) { gridScene.render(gridNanos).close(); gridNanos += 16_000_000L }
+            val gridUp = mutableListOf<Int>()
+            repeat(120) {
+                gridScene.render(gridNanos).close()
+                gridNanos += 16_000_000L
+                gridUp += capturedGridFirst()
+            }
+            check(gridUp.any { it in 1 until 30 }) { "Expected intermediate grid frames to A, got ${gridUp.take(15)}" }
+            check(gridUp.zipWithNext().all { (a, b) -> b <= a }) { "Grid scroll to A was not monotonic: ${gridUp.take(30)}" }
             check(capturedGridFirst() == 0) { "Expected A target index 0, got ${capturedGridFirst()}" }
         } finally {
             gridScene.close()

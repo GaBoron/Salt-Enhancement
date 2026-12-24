@@ -1,11 +1,12 @@
 package dev.gaboron.enhancement.library
 
+import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateTo
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.animateScrollBy
-import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -37,6 +38,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moriafly.salt.ui.SaltTheme
 import com.moriafly.salt.ui.Text
+import kotlinx.coroutines.CancellationException
+import kotlin.math.abs
+import kotlin.math.sqrt
 
 internal data class AlphabetSection(
     val key: Char,
@@ -58,7 +62,14 @@ internal data class AlphabetIndexData(
 
 private val ASCENDING_ALPHABET = listOf('#') + ('A'..'Z')
 private val DESCENDING_ALPHABET = ASCENDING_ALPHABET.asReversed()
-private val SCROLL_SPRING = spring<Float>(stiffness = Spring.StiffnessLow)
+private val SCROLL_SPRING = spring<Float>(
+    dampingRatio = Spring.DampingRatioNoBouncy,
+    stiffness = Spring.StiffnessLow,
+)
+// Angular frequency omega = sqrt(stiffness) for a critically damped spring.
+// Clamping carried velocity to |v| <= omega * |remaining| guarantees zero overshoot.
+private val SPRING_OMEGA = sqrt(Spring.StiffnessLow)
+private const val MAX_SCROLL_PASSES = 6
 
 internal fun buildAlphabetIndex(
     groups: List<Pair<Char, Int>>,
@@ -118,46 +129,147 @@ internal fun scrollbarClearance(): Dp =
     if (System.getProperty("os.name").orEmpty().startsWith("Mac", ignoreCase = true)) 23.dp else 16.dp
 
 /**
- * Reuse SPW's spring scroll animation (stiffness = Spring.StiffnessLow).
- * Visible targets animate directly to top offset 0; off-screen targets snap first,
- * nudge by a bounded signed delta via scrollBy(), then spring back to exact alignment.
+ * Smoothly scroll from the current position to [targetIndex] using SPW's non-linear spring curve
+ * (Spring.StiffnessLow, critically damped) without snapping straight to the target first.
  */
 internal suspend fun smoothScrollToIndex(state: LazyListState, targetIndex: Int) {
-    val initial = state.layoutInfo
-    val visible = initial.visibleItemsInfo
-    if (visible.isEmpty() || initial.totalItemsCount <= 0) return
-    val target = targetIndex.coerceIn(0, initial.totalItemsCount - 1)
-    val inView = visible.firstOrNull { it.index == target }
-    if (inView != null) {
-        val delta = inView.offset.toFloat()
-        if (delta != 0f) state.animateScrollBy(delta, SCROLL_SPRING)
-        return
-    }
-    val movingDown = target > visible.last().index
-    val slide = (initial.viewportSize.height * 0.3f).coerceAtMost(240f)
-    state.scrollToItem(target, 0)
-    if (slide <= 0f) return
-    val moved = state.scrollBy(if (movingDown) -slide else slide)
-    if (moved != 0f) state.animateScrollBy(-moved, SCROLL_SPRING)
+    val total = state.layoutInfo.totalItemsCount
+    if (total <= 0) return
+    val target = targetIndex.coerceIn(0, total - 1)
+    state.smoothScrollToTarget(
+        visibleOffset = { state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }?.offset?.toFloat() },
+        estimateDelta = { estimateListDelta(state, target) },
+    )
 }
 
 internal suspend fun smoothScrollToIndex(state: LazyGridState, targetIndex: Int) {
-    val initial = state.layoutInfo
-    val visible = initial.visibleItemsInfo
-    if (visible.isEmpty() || initial.totalItemsCount <= 0) return
-    val target = targetIndex.coerceIn(0, initial.totalItemsCount - 1)
-    val inView = visible.firstOrNull { it.index == target }
-    if (inView != null) {
-        val delta = inView.offset.y.toFloat()
-        if (delta != 0f) state.animateScrollBy(delta, SCROLL_SPRING)
-        return
+    val total = state.layoutInfo.totalItemsCount
+    if (total <= 0) return
+    val target = targetIndex.coerceIn(0, total - 1)
+    state.smoothScrollToTarget(
+        visibleOffset = { state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }?.offset?.y?.toFloat() },
+        estimateDelta = { estimateGridDelta(state, target) },
+    )
+}
+
+private fun estimateListDelta(state: LazyListState, target: Int): Float? {
+    val info = state.layoutInfo
+    val visible = info.visibleItemsInfo
+    if (visible.isEmpty()) return null
+    val first = visible.first()
+    val last = visible.last()
+    val spanItems = (last.index - first.index + 1).coerceAtLeast(1)
+    val spanPx = (last.offset + last.size - first.offset).coerceAtLeast(1)
+    val avgStep = spanPx.toFloat() / spanItems
+    return (target - first.index) * avgStep + first.offset
+}
+
+private fun estimateGridDelta(state: LazyGridState, target: Int): Float? {
+    val info = state.layoutInfo
+    val visible = info.visibleItemsInfo
+    if (visible.isEmpty()) return null
+    val itemsPerRow = visible
+        .mapNotNull { item -> item.row.takeIf { it >= 0 }?.let { it to item.index } }
+        .groupBy({ it.first }, { it.second })
+        .values
+        .maxOfOrNull { it.size }
+        ?.coerceAtLeast(1)
+        ?: 1
+    val first = visible.first()
+    val last = visible.last()
+    val firstRow = if (first.row >= 0) first.row else first.index / itemsPerRow
+    val lastRow = if (last.row >= 0) last.row else last.index / itemsPerRow
+    val rowSpan = (lastRow - firstRow + 1).coerceAtLeast(1)
+    val rowSpanPx = (last.offset.y + last.size.height - first.offset.y).coerceAtLeast(1)
+    val avgRowStep = rowSpanPx.toFloat() / rowSpan
+    val targetRow = target / itemsPerRow
+    return (targetRow - firstRow) * avgRowStep + first.offset.y
+}
+
+private data class ApproachHandoff(
+    val remaining: Float,
+    val velocity: Float,
+)
+
+private class HandoffSignal(val handoff: ApproachHandoff) : CancellationException()
+
+private suspend fun ScrollableState.smoothScrollToTarget(
+    visibleOffset: () -> Float?,
+    estimateDelta: () -> Float?,
+) {
+    var carriedVelocity = 0f
+    repeat(MAX_SCROLL_PASSES) {
+        val exact = visibleOffset()
+        if (exact != null) {
+            if (abs(exact) < 0.5f) return
+            val clampedVelocity = clampSpringVelocity(carriedVelocity, exact)
+            scroll {
+                var previous = 0f
+                AnimationState(initialValue = 0f, initialVelocity = clampedVelocity).animateTo(
+                    targetValue = exact,
+                    animationSpec = SCROLL_SPRING,
+                ) {
+                    val delta = value - previous
+                    previous = value
+                    val consumed = scrollBy(delta)
+                    if (abs(delta) > 0.5f && abs(consumed) < 0.01f) {
+                        cancelAnimation()
+                    }
+                }
+            }
+            return
+        }
+
+        val estimate = estimateDelta() ?: return
+        if (abs(estimate) < 0.5f) return
+        if (estimate > 0f && !canScrollForward) return
+        if (estimate < 0f && !canScrollBackward) return
+
+        val handoff = try {
+            var previous = 0f
+            val clampedVelocity = clampSpringVelocity(carriedVelocity, estimate)
+            scroll {
+                AnimationState(initialValue = 0f, initialVelocity = clampedVelocity).animateTo(
+                    targetValue = estimate,
+                    animationSpec = SCROLL_SPRING,
+                ) {
+                    val delta = value - previous
+                    previous = value
+                    val consumed = scrollBy(delta)
+                    if (abs(delta) > 0.5f && abs(consumed) < 0.01f) {
+                        cancelAnimation()
+                        return@animateTo
+                    }
+                    val nowVisible = visibleOffset()
+                    if (nowVisible != null) {
+                        throw HandoffSignal(ApproachHandoff(remaining = nowVisible, velocity = velocity))
+                    }
+                }
+            }
+            null
+        } catch (signal: HandoffSignal) {
+            signal.handoff
+        }
+
+        if (handoff != null) {
+            carriedVelocity = handoff.velocity
+            if (abs(handoff.remaining) < 0.5f) return
+        } else {
+            carriedVelocity = 0f
+            if (visibleOffset() == null && !canScrollForward && !canScrollBackward) return
+            val nextEstimate = estimateDelta() ?: return
+            if (nextEstimate > 0f && !canScrollForward) return
+            if (nextEstimate < 0f && !canScrollBackward) return
+        }
     }
-    val movingDown = target > visible.last().index
-    val slide = (initial.viewportSize.height * 0.3f).coerceAtMost(240f)
-    state.scrollToItem(target, 0)
-    if (slide <= 0f) return
-    val moved = state.scrollBy(if (movingDown) -slide else slide)
-    if (moved != 0f) state.animateScrollBy(-moved, SCROLL_SPRING)
+}
+
+private fun clampSpringVelocity(velocity: Float, remaining: Float): Float {
+    if (remaining == 0f) return 0f
+    val sameDirection = (velocity > 0f && remaining > 0f) || (velocity < 0f && remaining < 0f)
+    if (!sameDirection) return 0f
+    val maxSpeed = SPRING_OMEGA * abs(remaining)
+    return velocity.coerceIn(-maxSpeed, maxSpeed)
 }
 
 @Composable
