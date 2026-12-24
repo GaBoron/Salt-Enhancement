@@ -1,0 +1,367 @@
+@file:OptIn(
+    androidx.compose.ui.ExperimentalComposeUiApi::class,
+    com.xuncorp.spw.workshop.api.UnstableSpwWorkshopApi::class,
+)
+
+package dev.gaboron.enhancement.library
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getAllSemanticsNodes
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import com.moriafly.salt.ui.Text
+import com.xuncorp.spw.workshop.api.Channel
+import com.xuncorp.spw.workshop.api.PluginContext
+import com.xuncorp.spw.workshop.api.WorkshopApi
+import dev.gaboron.enhancement.EnhancementPlugin
+import dev.gaboron.enhancement.ui.DesktopUi
+import dev.gaboron.enhancement.ui.TestPluginSettings
+import dev.gaboron.enhancement.ui.TestUiRegistrar
+import dev.gaboron.enhancement.ui.checkWorkshopSites
+import kotlinx.coroutines.runBlocking
+import java.lang.classfile.instruction.InvokeInstruction
+import java.lang.reflect.Modifier as ReflectModifier
+
+fun main() = runBlocking {
+    checkBuildAlphabetIndex()
+    checkActiveLetterForIndex()
+    checkAlphabetIndexSetting()
+    checkLiveBindingBuilders()
+    checkRailRenderingAndSmoothScroll()
+    println("Alphabet index builder, hooks, bindings, rendering, clearance and smooth scroll passed")
+}
+
+private fun checkBuildAlphabetIndex() {
+    check(buildAlphabetIndex(emptyList(), hasHeader = true, descending = false, topPadding = 0.dp, bottomPadding = 0.dp) == null)
+
+    val tracks = buildAlphabetIndex(
+        groups = listOf('#' to 2, 'a' to 3, 'C' to 1, 'A' to 4),
+        hasHeader = true,
+        descending = false,
+        topPadding = 40.dp,
+        bottomPadding = 60.dp,
+    )!!
+    check(tracks.topPadding == 40.dp && tracks.bottomPadding == 60.dp)
+    check(tracks.entries.map { it.label } == (listOf("#") + ('A'..'Z').map { it.toString() }))
+    // index 0 = QuickPlay header; # header = 1 (2 tracks: 2,3); a header = 4 (3 tracks: 5,6,7); C header = 8
+    check(tracks.sections == listOf(AlphabetSection('#', 1), AlphabetSection('A', 4), AlphabetSection('C', 8)))
+    check(tracks.entries.first { it.key == '#' }.targetIndex == 1)
+    check(tracks.entries.first { it.key == 'A' }.targetIndex == 4)
+    check(tracks.entries.first { it.key == 'B' }.targetIndex == null)
+    check(tracks.entries.first { it.key == 'C' }.targetIndex == 8)
+
+    val albumsDesc = buildAlphabetIndex(
+        groups = listOf('Z' to 2, 'M' to 5, 'α' to 1),
+        hasHeader = false,
+        descending = true,
+        topPadding = 0.dp,
+        bottomPadding = 0.dp,
+    )!!
+    check(albumsDesc.sections == listOf(AlphabetSection('Z', 0), AlphabetSection('M', 2), AlphabetSection('Α', 7)))
+    check(albumsDesc.entries.first().label == "Z")
+    check(albumsDesc.entries[26].label == "#")
+    check(albumsDesc.entries.last().label == "Α")
+    check(albumsDesc.entries.last().targetIndex == 7)
+}
+
+private fun checkActiveLetterForIndex() {
+    val sections = listOf(AlphabetSection('#', 1), AlphabetSection('A', 4), AlphabetSection('M', 10))
+    check(activeLetterForIndex(emptyList(), 0) == null)
+    check(activeLetterForIndex(sections, 0) == '#')
+    check(activeLetterForIndex(sections, 1) == '#')
+    check(activeLetterForIndex(sections, 3) == '#')
+    check(activeLetterForIndex(sections, 4) == 'A')
+    check(activeLetterForIndex(sections, 9) == 'A')
+    check(activeLetterForIndex(sections, 10) == 'M')
+    check(activeLetterForIndex(sections, 50) == 'M')
+}
+
+private fun checkAlphabetIndexSetting() {
+    val feature = AlphabetIndex.resolve(WorkshopApi::class.java)
+    val observers = listOf(
+        feature.tracks.trackLazyCallSite,
+        feature.tracks.scrollbarSite,
+        feature.artists.gridCallSite,
+        feature.artists.scrollbarSite,
+        feature.albums.gridCallSite,
+        feature.albums.scrollbarSite,
+    )
+    checkWorkshopSites(after = observers)
+
+    val hooks = TestUiRegistrar(emptySet(), observers = observers.toSet())
+    val settings = TestPluginSettings(hooks)
+    WorkshopApi.instance = settings
+    val plugin = EnhancementPlugin(PluginContext("test.alphabet.index", "1", ".", "1.20.0", Channel.Steam))
+    plugin.start()
+    try {
+        check(hooks.registered.isEmpty())
+        settings.change("alphabet_index" to true)
+        check(hooks.registered.keys == observers.toSet())
+        check(settings.permissionChecks > 0)
+        settings.change()
+        check(hooks.registered.isEmpty())
+        settings.change("alphabet_index" to true)
+        check(hooks.registered.keys == observers.toSet())
+    } finally {
+        plugin.stop()
+    }
+    check(hooks.registered.isEmpty())
+}
+
+private fun checkLiveBindingBuilders() {
+    val feature = AlphabetIndex.resolve(WorkshopApi::class.java)
+    val padding = PaddingValues(top = 12.dp, bottom = 24.dp)
+    val loader = WorkshopApi::class.java.classLoader
+
+    // Locate real SPW group/state constructors through the resolved DesktopUi metadata.
+    val trackUi = DesktopUi(WorkshopApi::class.java, "screen.track")
+    val trackLazyOwner = with(trackUi) { marked("TrackLazyColumn").owner() }
+    val groupCtor = with(trackUi) {
+        methods.filter { it.owner() == trackLazyOwner }.flatMap { it.calls() }
+            .filter { it.type().equalsString("()Ljava/util/List;") && it.owner().asInternalName().startsWith("androidx/compose/ui/") }
+            .map { it.owner().asInternalName() }.distinct()
+            .map { loader.loadClass(it.replace('/', '.')) }
+            .single { type ->
+                val fields = type.declaredFields.filterNot { ReflectModifier.isStatic(it.modifiers) }
+                fields.size == 2 && fields[0].type == Any::class.java && fields[1].type == List::class.java
+            }
+            .getConstructor(Any::class.java, List::class.java)
+    }
+    val trackCharClass = with(trackUi) {
+        marked("rememberTrackQuickJumpItems").calls()
+            .filter { it.type().equalsString("()C") && it.owner().asInternalName().startsWith("androidx/compose/ui/") }
+            .map { loader.loadClass(it.owner().asInternalName().replace('/', '.')) }
+            .distinct().single()
+    }
+    val trackKeyInterface = trackCharClass.interfaces.single()
+    val trackNoneInstance = with(trackUi) {
+        val trackLazyOwner = marked("TrackLazyColumn").owner()
+        val yearKeyClass = marked("rememberTrackQuickJumpItems").calls()
+            .filter { it.type().equalsString("()I") && it.owner().asInternalName().startsWith("androidx/compose/ui/") }
+            .map { loader.loadClass(it.owner().asInternalName().replace('/', '.')) }
+            .firstOrNull { trackKeyInterface.isAssignableFrom(it) }
+        val nonChar = yearKeyClass?.getConstructor(Int::class.javaPrimitiveType)?.newInstance(2024)
+        nonChar ?: methods
+            .filter { it.owner() == trackLazyOwner }
+            .flatMap { it.code().orElse(null)?.filterIsInstance<java.lang.classfile.instruction.FieldInstruction>().orEmpty() }
+            .filter { it.opcode() == java.lang.classfile.Opcode.GETSTATIC }
+            .map { it.owner().asInternalName() to it.name().stringValue() }
+            .distinct()
+            .mapNotNull { (owner, fieldName) ->
+                runCatching {
+                    val cls = loader.loadClass(owner.replace('/', '.'))
+                    if (trackKeyInterface.isAssignableFrom(cls) && cls != trackCharClass) {
+                        cls.getDeclaredField(fieldName).apply { isAccessible = true }.get(null)
+                    } else null
+                }.getOrNull()
+            }
+            .first()
+    }
+    val trackCharCtor = trackCharClass.getConstructor(Char::class.javaPrimitiveType)
+
+    val trackIndex = feature.tracks.build(
+        listOf(
+            groupCtor.newInstance(trackCharCtor.newInstance('A'), listOf("1", "2")),
+            groupCtor.newInstance(trackCharCtor.newInstance('Z'), listOf("3")),
+        ),
+        descending = false,
+        padding,
+    )!!
+    check(trackIndex.sections == listOf(AlphabetSection('A', 1), AlphabetSection('Z', 4)))
+    check(trackIndex.topPadding == 12.dp && trackIndex.bottomPadding == 24.dp)
+
+    val trackIndexDesc = feature.tracks.build(
+        listOf(
+            groupCtor.newInstance(trackCharCtor.newInstance('Z'), listOf("1")),
+            groupCtor.newInstance(trackCharCtor.newInstance('A'), listOf("2")),
+        ),
+        descending = true,
+        padding,
+    )!!
+    check(trackIndexDesc.entries.first().label == "Z")
+
+    // Non-alphabetical TrackGroupKey.None must return null.
+    check(feature.tracks.build(listOf(groupCtor.newInstance(trackNoneInstance, listOf("1"))), false, padding) == null)
+
+    // Artists: Character keys, no header.
+    val artistStateCtor = feature.artists.stateType.constructors.single()
+    val artistSort = artistStateCtor.parameterTypes[3].enumConstants.first()
+    val artistState = artistStateCtor.newInstance(
+        listOf(
+            groupCtor.newInstance('B', listOf("b1", "b2")),
+            groupCtor.newInstance('D', listOf("d1")),
+        ),
+        false,
+        3,
+        artistSort,
+    )
+    // Verify state extraction from a captured Kotlin lambda just like LazyVerticalGrid's content lambda.
+    val artistContentLambda: () -> Unit = { artistState.hashCode() }
+    check(feature.artists.extractStateFromLambda(artistContentLambda) === artistState)
+    val artistIndex = feature.artists.build(artistState, padding)!!
+    check(artistIndex.sections == listOf(AlphabetSection('B', 0), AlphabetSection('D', 2)))
+
+    // Albums: Pinyin char key works; Year key returns null.
+    val albumUi = DesktopUi(WorkshopApi::class.java, "screen.album")
+    val albumStateCtor = feature.albums.stateType.constructors.single()
+    val albumSort = albumStateCtor.parameterTypes[3].enumConstants.first()
+    val vmClass = with(albumUi) { marked("albumViewModel").target().returnType }
+    val combineBytes = vmClass.getResourceAsStream(
+        "/" + vmClass.name.replace('.', '/') + "\$" +
+            java.lang.classfile.ClassFile.of().parse(
+                vmClass.getResourceAsStream("/" + vmClass.name.replace('.', '/') + ".class")!!.use { it.readBytes() }
+            ).methods().flatMap { it.code().orElse(null)?.filterIsInstance<InvokeInstruction>().orEmpty() }
+                .filter { it.name().equalsString("<init>") && it.owner().asInternalName().startsWith(vmClass.name.replace('.', '/') + "$") }
+                .map { it.owner().asInternalName().substringAfter('$') }
+                .distinct().single() + ".class"
+    )!!.use { it.readBytes() }
+    val albumCharClass = java.lang.classfile.ClassFile.of().parse(combineBytes).methods()
+        .single { it.methodName().equalsString("invokeSuspend") }.code().get().toList()
+        .filterIsInstance<InvokeInstruction>()
+        .filter { it.name().equalsString("<init>") && it.type().equalsString("(C)V") }
+        .map { loader.loadClass(it.owner().asInternalName().replace('/', '.')) }
+        .distinct().single()
+    val albumYearClass = java.lang.classfile.ClassFile.of().parse(combineBytes).methods()
+        .single { it.methodName().equalsString("invokeSuspend") }.code().get().toList()
+        .filterIsInstance<InvokeInstruction>()
+        .filter {
+            it.name().equalsString("<init>") &&
+                it.type().equalsString("(I)V") &&
+                it.owner().asInternalName().startsWith("androidx/compose/ui/")
+        }
+        .map { loader.loadClass(it.owner().asInternalName().replace('/', '.')) }
+        .distinct().single()
+    check(albumCharClass != albumYearClass && !ReflectModifier.isAbstract(albumCharClass.modifiers))
+
+    val albumCharState = albumStateCtor.newInstance(
+        listOf(
+            groupCtor.newInstance(albumCharClass.getConstructor(Char::class.javaPrimitiveType).newInstance('A'), listOf("a1")),
+            groupCtor.newInstance(albumCharClass.getConstructor(Char::class.javaPrimitiveType).newInstance('M'), listOf("m1", "m2")),
+        ),
+        false,
+        3,
+        albumSort,
+        false,
+    )
+    check(feature.albums.build(albumCharState, padding)!!.sections == listOf(AlphabetSection('A', 0), AlphabetSection('M', 1)))
+
+    val albumYearState = albumStateCtor.newInstance(
+        listOf(groupCtor.newInstance(albumYearClass.getConstructor(Int::class.javaPrimitiveType).newInstance(2024), listOf("y1"))),
+        false,
+        1,
+        albumSort,
+        true,
+    )
+    check(feature.albums.build(albumYearState, padding) == null)
+}
+
+private suspend fun checkRailRenderingAndSmoothScroll() {
+    val feature = AlphabetIndex.resolve(WorkshopApi::class.java)
+    try {
+        // Test LazyColumn rail rendering, scrollbar clearance, and click-to-scroll.
+        val listGroups = listOf('A' to 20, 'M' to 20, 'Z' to 20)
+        val listData = buildAlphabetIndex(listGroups, hasHeader = true, descending = false, topPadding = 0.dp, bottomPadding = 0.dp)!!
+        val listTotal = 1 + listGroups.sumOf { it.second + 1 }
+        lateinit var capturedListFirst: () -> Int
+        val listScene = ImageComposeScene(400, 540, Density(1f)) {
+            val state = rememberLazyListState()
+            capturedListFirst = { state.firstVisibleItemIndex }
+            Box(Modifier.fillMaxSize()) {
+                LazyColumn(state = state, modifier = Modifier.fillMaxSize()) {
+                    items(listTotal) { i ->
+                        Text("row-$i", modifier = Modifier.height(40.dp))
+                    }
+                }
+                feature.TrackListOverlay(this, state, listData)
+            }
+        }
+        try {
+            fun pump(scene: ImageComposeScene, stepNanos: Long = 16_000_000L, start: Long): Long {
+                scene.render(start).close()
+                return start + stepNanos
+            }
+            var nanos = 16_000_000L
+            repeat(4) { nanos = pump(listScene, start = nanos) }
+            val nodes = listScene.semanticsOwners.flatMap { it.getAllSemanticsNodes(mergingEnabled = false) }
+            val zNode = nodes.single { it.config.getOrNull(SemanticsProperties.ContentDescription) == listOf("Z") }
+            val aNode = nodes.single { it.config.getOrNull(SemanticsProperties.ContentDescription) == listOf("A") }
+            // Rail must stay strictly left of SPW's 11.dp scrollbar on Windows.
+            val maxRight = 400f - 11f
+            check(zNode.boundsInRoot.right <= maxRight) {
+                "Rail overlaps scrollbar region: right=${zNode.boundsInRoot.right}, maxRight=$maxRight"
+            }
+            check(aNode.boundsInRoot.right <= maxRight)
+            check(zNode.config.getOrNull(SemanticsActions.OnClick) != null)
+            val bNode = nodes.single { it.config.getOrNull(SemanticsProperties.ContentDescription) == listOf("B") }
+            check(bNode.config.getOrNull(SemanticsActions.OnClick) == null) { "Missing letter B must not be clickable" }
+
+            // Click Z -> smoothScrollToIndex lands at Z section (index 43).
+            val zCenter = zNode.boundsInRoot.center
+            listScene.sendPointerEvent(PointerEventType.Press, zCenter)
+            listScene.sendPointerEvent(PointerEventType.Release, zCenter)
+            repeat(120) { nanos = pump(listScene, start = nanos) }
+            check(capturedListFirst() == 43) { "Expected Z target index 43, got ${capturedListFirst()}" }
+            // Click A -> smoothScrollToIndex scrolls back up to A (index 1).
+            val aCenter = aNode.boundsInRoot.center
+            listScene.sendPointerEvent(PointerEventType.Press, aCenter)
+            listScene.sendPointerEvent(PointerEventType.Release, aCenter)
+            repeat(120) { nanos = pump(listScene, start = nanos) }
+            check(capturedListFirst() == 1) { "Expected A target index 1, got ${capturedListFirst()}" }
+        } finally {
+            listScene.close()
+        }
+
+        // Test LazyVerticalGrid rail rendering and click-to-scroll.
+        val gridGroups = listOf('A' to 30, 'M' to 30, 'Z' to 30)
+        val gridData = buildAlphabetIndex(gridGroups, hasHeader = false, descending = false, topPadding = 0.dp, bottomPadding = 0.dp)!!
+        lateinit var capturedGridFirst: () -> Int
+        val gridScene = ImageComposeScene(400, 540, Density(1f)) {
+            val state = rememberLazyGridState()
+            capturedGridFirst = { state.firstVisibleItemIndex }
+            Box(Modifier.fillMaxSize()) {
+                LazyVerticalGrid(columns = GridCells.Fixed(3), state = state, modifier = Modifier.fillMaxSize()) {
+                    items(90) { i ->
+                        Text("card-$i", modifier = Modifier.height(100.dp))
+                    }
+                }
+                feature.GridOverlay(this, state, gridData)
+            }
+        }
+        try {
+            var gridNanos = 16_000_000L
+            repeat(4) { gridScene.render(gridNanos).close(); gridNanos += 16_000_000L }
+            val nodes = gridScene.semanticsOwners.flatMap { it.getAllSemanticsNodes(mergingEnabled = false) }
+            val mNode = nodes.single { it.config.getOrNull(SemanticsProperties.ContentDescription) == listOf("M") }
+            val aNode = nodes.single { it.config.getOrNull(SemanticsProperties.ContentDescription) == listOf("A") }
+            check(mNode.boundsInRoot.right <= 400f - 11f)
+            val mCenter = mNode.boundsInRoot.center
+            gridScene.sendPointerEvent(PointerEventType.Press, mCenter)
+            gridScene.sendPointerEvent(PointerEventType.Release, mCenter)
+            repeat(120) { gridScene.render(gridNanos).close(); gridNanos += 16_000_000L }
+            check(capturedGridFirst() == 30) { "Expected M target index 30, got ${capturedGridFirst()}" }
+            val aCenter = aNode.boundsInRoot.center
+            gridScene.sendPointerEvent(PointerEventType.Press, aCenter)
+            gridScene.sendPointerEvent(PointerEventType.Release, aCenter)
+            repeat(120) { gridScene.render(gridNanos).close(); gridNanos += 16_000_000L }
+            check(capturedGridFirst() == 0) { "Expected A target index 0, got ${capturedGridFirst()}" }
+        } finally {
+            gridScene.close()
+        }
+    } finally {
+        feature.close()
+    }
+}

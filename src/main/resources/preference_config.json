@@ -13,6 +13,13 @@
         },
         {
           "type": "switch",
+          "key": "alphabet_index",
+          "title": "按字母排序时显示右侧字母索引",
+          "summary": "在歌曲、艺术家和专辑页按字母排序时，于滚动条左侧显示可点击跳转的字母栏，点击后平滑滚动到对应分组。需要 Hook 权限。",
+          "default_value": false
+        },
+        {
+          "type": "switch",
           "key": "extra_audio",
           "title": "扩展音频格式",
           "summary": "支持导入 WMA、M4B、MP2、OGA、MKA 等，并为 Apple Lossless 补充解码。开启后请重新扫描音乐目录。需要 Hook 权限。",

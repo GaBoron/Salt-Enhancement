@@ -103,6 +103,7 @@ checkCli.configure {
 }
 val checkPosition = hostCheck("checkPosition", "player.PositionChecksKt", "Check playback position across SPW restarts")
 val checkLibraryRefresh = hostCheck("checkLibraryRefresh", "library.LibraryRefreshChecksKt", "Check startup music library refresh")
+val checkAlphabetIndex = hostCheck("checkAlphabetIndex", "library.AlphabetIndexChecksKt", "Check alphabet index rail, bindings and smooth scroll")
 val checkShuffleQueue = hostCheck("checkShuffleQueue", "player.ShuffleQueueChecksKt", "Check random playback order and queue selection")
 val checkPlayerBar = hostCheck("checkPlayerBar", "player.PlayerBarChecksKt", "Check player bar navigation, labels and seek bar motion")
 val checkSeekPreviewLyrics = hostCheck("checkSeekPreviewLyrics", "player.SeekPreviewLyricsChecksKt", "Check seek bar hover popup lyrics preview")

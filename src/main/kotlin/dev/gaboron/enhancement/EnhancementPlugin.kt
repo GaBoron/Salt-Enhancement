@@ -13,6 +13,7 @@ import dev.gaboron.enhancement.audio.AudioFormats
 import dev.gaboron.enhancement.audio.AudioImport
 import dev.gaboron.enhancement.cli.CliControl
 import dev.gaboron.enhancement.cli.CliSetup
+import dev.gaboron.enhancement.library.AlphabetIndex
 import dev.gaboron.enhancement.library.StartupLibraryRefresh
 import dev.gaboron.enhancement.player.AutoCenterCover
 import dev.gaboron.enhancement.player.DeviceVolumeMemory
@@ -40,6 +41,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     private var audio: AudioImport? = null
     private var positionMemory: PlaybackPositionMemory? = null
     private var volumeMemory: DeviceVolumeMemory? = null
+    private var alphabetIndex: AlphabetIndex? = null
     private var playerBar: PlayerBarGap? = null
     private var playerBarText: PlayerBarText? = null
     private var shuffleQueue: ShuffleQueue? = null
@@ -86,6 +88,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         smtc.configure(config.get("smtc_identity", false))
         autoCenterCover.configure(config.get("center_cover_without_lyrics", false))
         val formats = AudioFormats(config.get("extra_audio", false), config.get("audio_containers", false))
+        val showAlphabetIndex = config.get("alphabet_index", false)
         val compact = config.get("compact_sidebar", false)
         val lineIcons = config.get("sidebar_line_icons", false)
         val rightGap = config.get("player_bar_right_gap", false)
@@ -103,7 +106,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         val showSmtcLyrics = config.get("smtc_lyrics", false)
         val awake = config.get("player_keep_awake", false)
         val checkUpdates = pluginContext.spwChannel == Channel.MS && config.get("check_plugin_updates", false)
-        val needsHook = compact || lineIcons || rightGap || showBarProgress || shuffle || smooth || seekLyrics || showBarLyrics ||
+        val needsHook = showAlphabetIndex || compact || lineIcons || rightGap || showBarProgress || shuffle || smooth || seekLyrics || showBarLyrics ||
             textMode != PlayerBarTextMode.Native || showDevices || copyFormats || showSmtcLyrics ||
             awake || checkUpdates || formats.extensions.isNotEmpty()
         val canHook = !needsHook || WorkshopApi.manager.isPermissionGranted(PluginPermission.CLASS_TRANSFORM)
@@ -114,6 +117,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         val offerPlayer = config.get("windows_open_with", false)
         openWith.configure(if (offerPlayer) WindowsOpenWith.extensions(audio?.formats) else emptySet())
         if (!canHook) {
+            removeAlphabetIndex()
             removeLyricsCopy()
             removeKeepAwake()
             removePlayerBar()
@@ -127,6 +131,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             return
         }
         configureKeepAwake(awake)
+        configureAlphabetIndex(showAlphabetIndex)
         configurePlayerBar(rightGap, showBarProgress, textMode == PlayerBarTextMode.Marquee)
         configurePlayerBarText(textMode, showBarLyrics)
         configureShuffleQueue(shuffle)
@@ -226,6 +231,25 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     private fun removeAudio() {
         audio?.close()
         audio = null
+    }
+
+    private fun configureAlphabetIndex(enabled: Boolean) {
+        if (!enabled) return removeAlphabetIndex()
+        if (alphabetIndex != null) return
+        try {
+            alphabetIndex = AlphabetIndex.resolve(WorkshopApi::class.java).also {
+                it.install(WorkshopApi.hookRegistrar)
+            }
+        } catch (failure: Exception) {
+            reportUnavailable("字母索引", failure)
+        } catch (failure: LinkageError) {
+            reportUnavailable("字母索引", failure)
+        }
+    }
+
+    private fun removeAlphabetIndex() {
+        alphabetIndex?.close()
+        alphabetIndex = null
     }
 
     private fun configurePlayerBar(clickToOpen: Boolean, showProgress: Boolean, marquee: Boolean) {
@@ -433,6 +457,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             openWith.stop(updating)
             smtc.stop(updating)
             removeAudio()
+            removeAlphabetIndex()
             removePlayerBar()
             removePlayerBarText()
             removeShuffleQueue()
