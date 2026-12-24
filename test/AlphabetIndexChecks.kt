@@ -8,8 +8,10 @@ package dev.gaboron.enhancement.library
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -41,8 +43,9 @@ fun main() = runBlocking {
     checkActiveLetterForIndex()
     checkAlphabetIndexSetting()
     checkLiveBindingBuilders()
+    checkFirstFrameScrollbarBeforePublish()
     checkRailRenderingAndSmoothScroll()
-    println("Alphabet index builder, hooks, bindings, rendering, clearance and smooth scroll passed")
+    println("Alphabet index builder, hooks, bindings, first-frame sync, sticky headers and continuous scroll passed")
 }
 
 private fun checkBuildAlphabetIndex() {
@@ -269,21 +272,55 @@ private fun checkLiveBindingBuilders() {
     check(feature.albums.build(albumYearState, padding) == null)
 }
 
+private fun checkFirstFrameScrollbarBeforePublish() {
+    val feature = AlphabetIndex.resolve(WorkshopApi::class.java)
+    val data = buildAlphabetIndex(listOf('A' to 5, 'B' to 5), hasHeader = true, descending = false, topPadding = 0.dp, bottomPadding = 0.dp)!!
+    val scene = ImageComposeScene(400, 540, Density(1f)) {
+        val state = rememberLazyListState()
+        Box(Modifier.fillMaxSize()) {
+            // Simulate TrackLazyColumn's real composition order: VerticalScrollbar observer
+            // reads before afterComposable(TrackLazyColumn) publishes data via SideEffect.
+            feature.readData(state)?.let { published ->
+                feature.TrackListOverlay(this, state, published)
+            }
+            feature.PublishData(state, data)
+        }
+    }
+    try {
+        var nanos = 16_000_000L
+        repeat(4) { scene.render(nanos).close(); nanos += 16_000_000L }
+        val nodes = scene.semanticsOwners.flatMap { it.getAllSemanticsNodes(mergingEnabled = false) }
+        check(nodes.any { it.config.getOrNull(SemanticsProperties.ContentDescription) == listOf("A") }) {
+            "Rail did not appear on initial render when scrollbar composed before PublishData"
+        }
+    } finally {
+        feature.close()
+        scene.close()
+    }
+}
+
 private suspend fun checkRailRenderingAndSmoothScroll() {
     val feature = AlphabetIndex.resolve(WorkshopApi::class.java)
     try {
-        // Test LazyColumn rail rendering, scrollbar clearance, and click-to-scroll.
+        // Test LazyColumn with QuickPlay header + pinned stickyHeaders + variable row heights.
         val listGroups = listOf('A' to 20, 'M' to 20, 'Z' to 20)
         val listData = buildAlphabetIndex(listGroups, hasHeader = true, descending = false, topPadding = 0.dp, bottomPadding = 0.dp)!!
-        val listTotal = 1 + listGroups.sumOf { it.second + 1 }
-        lateinit var capturedListFirst: () -> Int
+        lateinit var listStateRef: LazyListState
         val listScene = ImageComposeScene(400, 540, Density(1f)) {
             val state = rememberLazyListState()
-            capturedListFirst = { state.firstVisibleItemIndex }
+            listStateRef = state
             Box(Modifier.fillMaxSize()) {
                 LazyColumn(state = state, modifier = Modifier.fillMaxSize()) {
-                    items(listTotal) { i ->
-                        Text("row-$i", modifier = Modifier.height(40.dp))
+                    item(key = "header") {
+                        Text("QuickPlay", modifier = Modifier.fillMaxWidth().height(80.dp))
+                    }
+                    for ((letter, count) in listGroups) {
+                        stickyHeader(key = "h-$letter") {
+                            Text("$letter", modifier = Modifier.fillMaxWidth().height(28.dp))
+                        }
+                        items(count, key = { "$letter-$it" }) { i ->
+                            Text("$letter-$i", modifier = Modifier.fillMaxWidth().height(48.dp))
+                        }
                     }
                 }
                 feature.TrackListOverlay(this, state, listData)
@@ -298,6 +335,7 @@ private suspend fun checkRailRenderingAndSmoothScroll() {
             repeat(4) { nanos = pump(listScene, start = nanos) }
             val nodes = listScene.semanticsOwners.flatMap { it.getAllSemanticsNodes(mergingEnabled = false) }
             val zNode = nodes.single { it.config.getOrNull(SemanticsProperties.ContentDescription) == listOf("Z") }
+            val mNode = nodes.single { it.config.getOrNull(SemanticsProperties.ContentDescription) == listOf("M") }
             val aNode = nodes.single { it.config.getOrNull(SemanticsProperties.ContentDescription) == listOf("A") }
             // Rail must stay strictly left of SPW's 11.dp scrollbar on Windows.
             val maxRight = 400f - 11f
@@ -309,14 +347,14 @@ private suspend fun checkRailRenderingAndSmoothScroll() {
             val bNode = nodes.single { it.config.getOrNull(SemanticsProperties.ContentDescription) == listOf("B") }
             check(bNode.config.getOrNull(SemanticsActions.OnClick) == null) { "Missing letter B must not be clickable" }
 
-            // Click Z -> continuously and non-linearly scrolls from 0 to 43 without snapping first.
+            // Click Z -> continuously and non-linearly scrolls from 0 to 43 without snapping or stalling.
             val zCenter = zNode.boundsInRoot.center
             listScene.sendPointerEvent(PointerEventType.Press, zCenter)
             listScene.sendPointerEvent(PointerEventType.Release, zCenter)
             val downTrace = mutableListOf<Int>()
             repeat(120) {
                 nanos = pump(listScene, start = nanos)
-                downTrace += capturedListFirst()
+                downTrace += listStateRef.firstVisibleItemIndex
             }
             check(downTrace.any { it in 1 until 43 }) { "Expected intermediate frames scrolling to Z, got ${downTrace.take(15)}" }
             check(downTrace.zipWithNext().all { (a, b) -> b >= a }) { "Scroll to Z was not monotonic: ${downTrace.take(30)}" }
@@ -325,19 +363,45 @@ private suspend fun checkRailRenderingAndSmoothScroll() {
             check(firstQuarterDelta > lastQuarterDelta) {
                 "Expected non-linear deceleration (early=$firstQuarterDelta, late=$lastQuarterDelta)"
             }
-            check(capturedListFirst() == 43) { "Expected Z target index 43, got ${capturedListFirst()}" }
-            // Click A -> continuously scrolls back up from 43 to 1.
+            check(listStateRef.firstVisibleItemIndex == 43 && listStateRef.firstVisibleItemScrollOffset == 0) {
+                "Expected exact Z header landing (43, 0), got (${listStateRef.firstVisibleItemIndex}, ${listStateRef.firstVisibleItemScrollOffset})"
+            }
+
+            // Scroll deep inside M so M's stickyHeader (22) is pinned at offset 0, then click M.
+            // Must smoothly scroll UP to the true start of M (index 22, M-0 right beneath the header).
+            listStateRef.scrollToItem(32, 0)
+            nanos = pump(listScene, start = nanos)
+            val mCenter = mNode.boundsInRoot.center
+            listScene.sendPointerEvent(PointerEventType.Press, mCenter)
+            listScene.sendPointerEvent(PointerEventType.Release, mCenter)
+            val mUpTrace = mutableListOf<Int>()
+            repeat(120) {
+                nanos = pump(listScene, start = nanos)
+                val contentFirst = skipPinnedHeader(listStateRef.layoutInfo.visibleItemsInfo).firstOrNull()?.index ?: 0
+                mUpTrace += contentFirst
+            }
+            check(mUpTrace.any { it in 24 until 32 }) { "Expected intermediate frames scrolling back to M start, got ${mUpTrace.take(15)}" }
+            val mFirstTrack = listStateRef.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 23 }
+            check(mFirstTrack != null && mFirstTrack.offset == 28) {
+                "Expected M-0 right under 28px header, got offset=${mFirstTrack?.offset}"
+            }
+
+            // Click A -> continuously scrolls back up to A (index 1, offset 0).
             val aCenter = aNode.boundsInRoot.center
             listScene.sendPointerEvent(PointerEventType.Press, aCenter)
             listScene.sendPointerEvent(PointerEventType.Release, aCenter)
             val upTrace = mutableListOf<Int>()
             repeat(120) {
                 nanos = pump(listScene, start = nanos)
-                upTrace += capturedListFirst()
+                val contentFirst = skipPinnedHeader(listStateRef.layoutInfo.visibleItemsInfo).firstOrNull()?.index ?: 0
+                upTrace += contentFirst
             }
-            check(upTrace.any { it in 2 until 43 }) { "Expected intermediate frames scrolling to A, got ${upTrace.take(15)}" }
+            check(upTrace.any { it in 3 until 22 }) { "Expected intermediate frames scrolling to A, got ${upTrace.take(15)}" }
             check(upTrace.zipWithNext().all { (a, b) -> b <= a }) { "Scroll to A was not monotonic: ${upTrace.take(30)}" }
-            check(capturedListFirst() == 1) { "Expected A target index 1, got ${capturedListFirst()}" }
+            val aFirstTrack = listStateRef.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 2 }
+            check(aFirstTrack != null && aFirstTrack.offset == 28) {
+                "Expected A-0 right under 28px header, got offset=${aFirstTrack?.offset}"
+            }
         } finally {
             listScene.close()
         }

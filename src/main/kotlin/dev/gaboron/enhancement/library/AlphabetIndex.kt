@@ -137,19 +137,25 @@ internal class AlphabetIndex private constructor(
         }
     }
 
+    internal fun readData(scrollState: Any): AlphabetIndexData? =
+        synchronized(dataByState) {
+            // Always allocate and read the state slot so the scrollbar observer subscribes
+            // on the first frame even when it composes before PublishData commits.
+            dataByState.getOrPut(scrollState) { mutableStateOf(null) }
+        }.value
+
     @Composable
-    private fun PublishData(scrollState: Any, data: AlphabetIndexData?) {
+    internal fun PublishData(scrollState: Any, data: AlphabetIndexData?) {
         val holder = synchronized(dataByState) {
             dataByState.getOrPut(scrollState) { mutableStateOf(null) }
         }
-        SideEffect { holder.value = data }
+        SideEffect {
+            if (holder.value != data) holder.value = data
+        }
         DisposableEffect(scrollState) {
             onDispose { dataByState.remove(scrollState) }
         }
     }
-
-    private fun readData(scrollState: Any): AlphabetIndexData? =
-        synchronized(dataByState) { dataByState[scrollState] }?.value
 
     private fun installTracks(registrar: HookRegistrar) {
         handles += registrar.afterComposable(
@@ -163,7 +169,7 @@ internal class AlphabetIndex private constructor(
             val listState = tracks.extractListState(args[2]) ?: return@afterComposable
             val data = if (active) {
                 val groups = args[0] as? List<*>
-                val descending = args[5] as? Boolean ?: false
+                val descending = args[4] as? Boolean ?: false
                 val padding = args[10] as? PaddingValues
                 padding?.let { tracks.build(groups, descending, it) }
             } else null
@@ -223,8 +229,9 @@ internal class AlphabetIndex private constructor(
         var jumpJob by remember(listState) { mutableStateOf<Job?>(null) }
         val activeKey by remember(data, listState) {
             derivedStateOf {
-                val firstVisible = listState.layoutInfo.visibleItemsInfo
-                    .firstOrNull { it.offset + it.size > 0 }?.index
+                val visible = listState.layoutInfo.visibleItemsInfo
+                val content = skipPinnedHeader(visible)
+                val firstVisible = content.firstOrNull { it.offset + it.size > 0 }?.index
                     ?: listState.firstVisibleItemIndex
                 activeLetterForIndex(data.sections, firstVisible)
             }
@@ -235,7 +242,7 @@ internal class AlphabetIndex private constructor(
                 activeKey = activeKey,
                 onSelect = { targetIndex ->
                     jumpJob?.cancel()
-                    jumpJob = scope.launch { smoothScrollToIndex(listState, targetIndex) }
+                    jumpJob = scope.launch { smoothScrollToIndex(listState, targetIndex, hasStickyHeaders = true) }
                 },
                 modifier = Modifier
                     .align(Alignment.CenterEnd)

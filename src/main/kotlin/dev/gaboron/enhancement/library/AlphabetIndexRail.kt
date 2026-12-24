@@ -1,9 +1,6 @@
 package dev.gaboron.enhancement.library
 
-import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateTo
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.ScrollableState
@@ -17,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.rememberScrollState
@@ -25,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,8 +37,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moriafly.salt.ui.SaltTheme
 import com.moriafly.salt.ui.Text
-import kotlinx.coroutines.CancellationException
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.sqrt
 
 internal data class AlphabetSection(
@@ -62,14 +61,9 @@ internal data class AlphabetIndexData(
 
 private val ASCENDING_ALPHABET = listOf('#') + ('A'..'Z')
 private val DESCENDING_ALPHABET = ASCENDING_ALPHABET.asReversed()
-private val SCROLL_SPRING = spring<Float>(
-    dampingRatio = Spring.DampingRatioNoBouncy,
-    stiffness = Spring.StiffnessLow,
-)
-// Angular frequency omega = sqrt(stiffness) for a critically damped spring.
+// Angular frequency omega = sqrt(stiffness) for SPW's critically damped Spring.StiffnessLow.
 // Clamping carried velocity to |v| <= omega * |remaining| guarantees zero overshoot.
 private val SPRING_OMEGA = sqrt(Spring.StiffnessLow)
-private const val MAX_SCROLL_PASSES = 6
 
 internal fun buildAlphabetIndex(
     groups: List<Pair<Char, Int>>,
@@ -128,16 +122,41 @@ internal fun activeLetterForIndex(sections: List<AlphabetSection>, firstVisibleI
 internal fun scrollbarClearance(): Dp =
     if (System.getProperty("os.name").orEmpty().startsWith("Mac", ignoreCase = true)) 23.dp else 16.dp
 
+// When a stickyHeader is pinned at offset 0, Compose keeps it at visible[0] even if
+// the user is scrolled deep inside that section (visible[1].index > visible[0].index + 1).
+internal fun skipPinnedHeader(visible: List<LazyListItemInfo>): List<LazyListItemInfo> =
+    if (visible.size >= 2 && visible[1].index > visible[0].index + 1) {
+        visible.subList(1, visible.size)
+    } else {
+        visible
+    }
+
+private fun isPinnedHeader(visible: List<LazyListItemInfo>, item: LazyListItemInfo): Boolean =
+    visible.size >= 2 && item === visible[0] && visible[1].index > visible[0].index + 1
+
 /**
- * Smoothly scroll from the current position to [targetIndex] using SPW's non-linear spring curve
- * (Spring.StiffnessLow, critically damped) without snapping straight to the target first.
+ * Scroll continuously from the current position to [targetIndex] in a single unbroken
+ * critically damped spring pass (matching SPW's Spring.StiffnessLow) without snapping
+ * or restarting animations when the target enters view.
  */
-internal suspend fun smoothScrollToIndex(state: LazyListState, targetIndex: Int) {
+internal suspend fun smoothScrollToIndex(
+    state: LazyListState,
+    targetIndex: Int,
+    hasStickyHeaders: Boolean = false,
+) {
     val total = state.layoutInfo.totalItemsCount
     if (total <= 0) return
     val target = targetIndex.coerceIn(0, total - 1)
+    var lastHeaderSize = 0
     state.smoothScrollToTarget(
-        visibleOffset = { state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }?.offset?.toFloat() },
+        visibleOffset = {
+            val visible = state.layoutInfo.visibleItemsInfo
+            val headerItem = visible.firstOrNull { it.index == target }
+            if (headerItem != null && hasStickyHeaders) {
+                lastHeaderSize = headerItem.size
+            }
+            targetOffsetForList(visible, target, hasStickyHeaders, lastHeaderSize)
+        },
         estimateDelta = { estimateListDelta(state, target) },
     )
 }
@@ -152,9 +171,31 @@ internal suspend fun smoothScrollToIndex(state: LazyGridState, targetIndex: Int)
     )
 }
 
+private fun targetOffsetForList(
+    visible: List<LazyListItemInfo>,
+    target: Int,
+    hasStickyHeaders: Boolean,
+    lastHeaderSize: Int,
+): Float? {
+    if (visible.isEmpty()) return null
+    val headerItem = visible.firstOrNull { it.index == target }
+    if (!hasStickyHeaders) return headerItem?.offset?.toFloat()
+
+    // Measure the true section start from the first track item immediately below the header
+    // so clicking the currently pinned letter still scrolls back up to its first song.
+    val firstTrack = visible.firstOrNull { it.index == target + 1 }
+    if (firstTrack != null) {
+        val headerSize = headerItem?.size ?: lastHeaderSize
+        return (firstTrack.offset - headerSize).toFloat()
+    }
+    if (headerItem != null && !isPinnedHeader(visible, headerItem)) {
+        return headerItem.offset.toFloat()
+    }
+    return null
+}
+
 private fun estimateListDelta(state: LazyListState, target: Int): Float? {
-    val info = state.layoutInfo
-    val visible = info.visibleItemsInfo
+    val visible = skipPinnedHeader(state.layoutInfo.visibleItemsInfo)
     if (visible.isEmpty()) return null
     val first = visible.first()
     val last = visible.last()
@@ -186,80 +227,61 @@ private fun estimateGridDelta(state: LazyGridState, target: Int): Float? {
     return (targetRow - firstRow) * avgRowStep + first.offset.y
 }
 
-private data class ApproachHandoff(
-    val remaining: Float,
-    val velocity: Float,
-)
-
-private class HandoffSignal(val handoff: ApproachHandoff) : CancellationException()
-
 private suspend fun ScrollableState.smoothScrollToTarget(
     visibleOffset: () -> Float?,
     estimateDelta: () -> Float?,
 ) {
-    var carriedVelocity = 0f
-    repeat(MAX_SCROLL_PASSES) {
-        val exact = visibleOffset()
-        if (exact != null) {
-            if (abs(exact) < 0.5f) return
-            val clampedVelocity = clampSpringVelocity(carriedVelocity, exact)
-            scroll {
-                var previous = 0f
-                AnimationState(initialValue = 0f, initialVelocity = clampedVelocity).animateTo(
-                    targetValue = exact,
-                    animationSpec = SCROLL_SPRING,
-                ) {
-                    val delta = value - previous
-                    previous = value
-                    val consumed = scrollBy(delta)
-                    if (abs(delta) > 0.5f && abs(consumed) < 0.01f) {
-                        cancelAnimation()
-                    }
-                }
+    val initialRemaining = visibleOffset() ?: estimateDelta() ?: return
+    if (abs(initialRemaining) < 0.5f) return
+    if (initialRemaining > 0f && !canScrollForward) return
+    if (initialRemaining < 0f && !canScrollBackward) return
+
+    scroll {
+        var lastNanos = -1L
+        var velocity = 0f
+        var stallFrames = 0
+        while (true) {
+            val frameNanos = withFrameNanos { it }
+            if (lastNanos < 0L) {
+                lastNanos = frameNanos
+                continue
             }
-            return
-        }
+            val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+            lastNanos = frameNanos
 
-        val estimate = estimateDelta() ?: return
-        if (abs(estimate) < 0.5f) return
-        if (estimate > 0f && !canScrollForward) return
-        if (estimate < 0f && !canScrollBackward) return
-
-        val handoff = try {
-            var previous = 0f
-            val clampedVelocity = clampSpringVelocity(carriedVelocity, estimate)
-            scroll {
-                AnimationState(initialValue = 0f, initialVelocity = clampedVelocity).animateTo(
-                    targetValue = estimate,
-                    animationSpec = SCROLL_SPRING,
-                ) {
-                    val delta = value - previous
-                    previous = value
-                    val consumed = scrollBy(delta)
-                    if (abs(delta) > 0.5f && abs(consumed) < 0.01f) {
-                        cancelAnimation()
-                        return@animateTo
-                    }
-                    val nowVisible = visibleOffset()
-                    if (nowVisible != null) {
-                        throw HandoffSignal(ApproachHandoff(remaining = nowVisible, velocity = velocity))
-                    }
-                }
+            val exact = visibleOffset()
+            val remaining = exact ?: estimateDelta() ?: return@scroll
+            if (abs(remaining) <= 0.5f) {
+                if (exact != null && exact != 0f) scrollBy(exact)
+                return@scroll
             }
-            null
-        } catch (signal: HandoffSignal) {
-            signal.handoff
-        }
 
-        if (handoff != null) {
-            carriedVelocity = handoff.velocity
-            if (abs(handoff.remaining) < 0.5f) return
-        } else {
-            carriedVelocity = 0f
-            if (visibleOffset() == null && !canScrollForward && !canScrollBackward) return
-            val nextEstimate = estimateDelta() ?: return
-            if (nextEstimate > 0f && !canScrollForward) return
-            if (nextEstimate < 0f && !canScrollBackward) return
+            // Analytical critically damped spring step toward dynamic remaining distance:
+            // absorbs estimate drift smoothly with zero restart and zero overshoot.
+            velocity = clampSpringVelocity(velocity, remaining)
+            val decay = exp(-SPRING_OMEGA * dt)
+            val c1 = -remaining
+            val c2 = velocity + SPRING_OMEGA * c1
+            val nextError = (c1 + c2 * dt) * decay
+            velocity = (c2 - SPRING_OMEGA * (c1 + c2 * dt)) * decay
+            val step = nextError - c1
+
+            if (abs(step) < 0.01f && exact != null && abs(exact) <= 1f) {
+                scrollBy(exact)
+                return@scroll
+            }
+            val consumed = scrollBy(step)
+            if (abs(step) > 0.5f && abs(consumed) < 0.01f) {
+                stallFrames += 1
+                if (stallFrames >= 2) return@scroll
+            } else {
+                stallFrames = 0
+            }
+            val afterExact = visibleOffset()
+            if (afterExact != null && abs(afterExact) <= 0.5f) {
+                if (afterExact != 0f) scrollBy(afterExact)
+                return@scroll
+            }
         }
     }
 }
