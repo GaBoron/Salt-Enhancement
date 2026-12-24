@@ -240,7 +240,7 @@ internal class PlayerBarNodes {
 
 // Hover replaces the artist with a row of hints, then creates a new text node.
 // The column need not move, so watch the outgoing content as well as its bounds.
-private data class WatchReplacement(val callback: () -> Unit) : ModifierNodeElement<WatchReplacement.Node>() {
+internal data class WatchReplacement(val callback: () -> Unit) : ModifierNodeElement<WatchReplacement.Node>() {
     override fun create() = Node(callback)
     override fun update(node: Node) { node.callback = callback }
 

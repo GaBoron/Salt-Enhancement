@@ -17,12 +17,15 @@ import androidx.compose.runtime.currentComposer
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutInfo
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.moriafly.salt.ui.SaltTheme
@@ -32,6 +35,7 @@ import dev.gaboron.enhancement.ui.DesktopUi
 import dev.gaboron.enhancement.ui.Site
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import java.lang.invoke.MethodType
 import java.lang.reflect.Method
 
@@ -84,15 +88,25 @@ internal class PlayerBarGap private constructor(
     internal fun ExpandedArtist() {
         val source = progress ?: return
         val track by source.media.collectAsState()
-        val display = remember { ExpandedTimeArtist() }
+        val scope = rememberCoroutineScope()
+        val hiddenRow = remember(scope) { HiddenTimeRow(scope) }
         val item = track
         val artist = if (active && showProgress && item != null) {
             PlayerLyrics.artist(item).ifBlank { localizedArtist(item) }
         } else null
         // afterComposable runs right after MiniTimeText inside Expand's Column.
-        currentComposer.apply<ExpandedTimeArtist, Any>(display) { it.column = this as? LayoutInfo }
-        SideEffect { display.apply(artist) }
-        DisposableEffect(display) { onDispose { display.clear() } }
+        currentComposer.apply<HiddenTimeRow, Any>(hiddenRow) { it.column = this as? LayoutInfo }
+        SideEffect { hiddenRow.setHidden(artist != null) }
+        DisposableEffect(hiddenRow) { onDispose { hiddenRow.restore() } }
+        if (artist != null) {
+            Text(
+                text = artist,
+                color = SaltTheme.colors.subText,
+                style = SaltTheme.textStyles.sub,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 
     @Composable
@@ -309,60 +323,50 @@ private fun formatBarClock(ms: Long, showHours: Boolean): String {
     return "$hours:$minutes:$seconds"
 }
 
-// Reuse MiniTimeText's first text slot for the artist and collapse its separator and duration.
+// Collapse MiniTimeText's entire Row so position/duration updates can never leak through,
+// while our own Text(artist) renders in Expand's Column right beneath it.
 // Using afterComposable avoids Workshop's nonzero default-mask restriction on replaceComposable.
-private class ExpandedTimeArtist {
+private class HiddenTimeRow(scope: kotlinx.coroutines.CoroutineScope) {
     private val nodes = PlayerBarNodes()
-    private val substitution = BarTextSubstitution()
-    private var primary: LayoutInfo? = null
-    private val hidden = mutableListOf<HiddenNode>()
+    private val watch = WatchReplacement {
+        scope.launch {
+            withFrameNanos { }
+            if (shouldHide) apply()
+        }
+    }
+    private val hideModifier = watch.layout { _, _ -> layout(0, 0) {} }
+    private var shouldHide = false
+    private var target: LayoutInfo? = null
+    private var original: Modifier = Modifier
+    private var applied: Modifier = Modifier
     var column: LayoutInfo? = null
 
-    fun apply(artist: String?): Unit = with(nodes) {
-        if (artist == null) return clear()
-        val row = column?.takeIf { it.isAttached }?.childrenInfo?.lastOrNull() ?: return
-        val children = row.childrenInfo
-        if (children.size != 5 || !children.first().hasText) return clear()
-        val first = children.first()
-        if (primary !== first) {
-            clear()
-            primary = first
-        }
-        substitution.show(first.config, artist)
-        val siblings = children.drop(1)
-        if (hidden.size != siblings.size || hidden.zip(siblings).any { (saved, node) -> saved.node !== node }) {
-            restoreHidden()
-            for (node in siblings) {
-                val original = node.modifier
-                val applied = HIDE_LAYOUT.then(original)
-                node.modifier = applied
-                hidden += HiddenNode(node, original, applied)
-            }
-        }
+    fun setHidden(hide: Boolean) {
+        shouldHide = hide
+        if (hide) apply() else restore()
     }
 
-    fun clear(): Unit = with(nodes) {
-        val node = primary
-        if (node != null && node.isAttached && !node.isDeactivated && substitution.active) {
-            substitution.show(node.config, null)
-        }
-        substitution.forget()
-        primary = null
-        restoreHidden()
+    private fun apply(): Unit = with(nodes) {
+        val parent = column?.takeIf { it.isAttached } ?: return
+        val items = parent.childrenInfo
+        // Expand's Column is always: [title, Spacer(2.dp), MiniTimeText Row, optional artist Text].
+        if (items.size < 3 || items[1].modifier != Modifier.height(2.dp)) return
+        val row = items[2]
+        if (target === row && row.modifier === applied) return
+        restore()
+        original = row.modifier
+        applied = hideModifier.then(original)
+        target = row
+        row.modifier = applied
     }
 
-    private fun restoreHidden(): Unit = with(nodes) {
-        for (saved in hidden) {
-            if (saved.node.isAttached && !saved.node.isDeactivated && saved.node.modifier === saved.applied) {
-                saved.node.modifier = saved.original
-            }
+    fun restore(): Unit = with(nodes) {
+        val previous = target ?: return
+        if (previous.isAttached && !previous.isDeactivated && previous.modifier === applied) {
+            previous.modifier = original
         }
-        hidden.clear()
-    }
-
-    private class HiddenNode(val node: LayoutInfo, val original: Modifier, val applied: Modifier)
-
-    private companion object {
-        val HIDE_LAYOUT: Modifier = Modifier.layout { _, _ -> layout(0, 0) {} }
+        target = null
+        original = Modifier
+        applied = Modifier
     }
 }

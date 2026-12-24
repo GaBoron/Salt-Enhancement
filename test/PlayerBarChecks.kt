@@ -234,61 +234,73 @@ private suspend fun checkBarExpandedArtist() {
             while (progress.media.value !== item || progress.read() != (position to duration)) delay(5)
         }
     }
-    emitTrack("exp1", "菊花台", "周杰伦", 11_000, 293_000)
+    emitTrack("exp1", "安徒生不后悔", "许嵩", 4_000, 230_000)
     gap.showProgress = true
-    val scene = ImageComposeScene(280, 48, Density(1f)) {
+    val scene = ImageComposeScene(280, 64, Density(1f)) {
         Column(Modifier.fillMaxWidth()) {
+            com.moriafly.salt.ui.Text("安徒生不后悔", maxLines = 1)
+            Spacer(Modifier.height(2.dp))
             timeSite.method.invoke(null, Modifier, currentComposer, 0, 1)
             gap.ExpandedArtist()
         }
     }
-    fun rendered(): Pair<List<String>, Int> {
-        repeat(3) { scene.render().close() }
-        val texts = scene.semanticsOwners.single().getAllSemanticsNodes(mergingEnabled = false)
-            .mapNotNull { node ->
-                val cfg = node.config
-                val shown = if (cfg.getOrNull(SemanticsProperties.IsShowingTextSubstitution) == true) {
-                    cfg.getOrNull(SemanticsProperties.TextSubstitution)?.text
-                } else {
-                    cfg.getOrNull(SemanticsProperties.Text)?.joinToString("") { s -> s.text }
-                }
-                shown?.takeIf { it.isNotEmpty() }
-            }
-        val rightEdge = scene.render().use { image ->
-            Bitmap.makeFromImage(image).use { bmp ->
-                (279 downTo 0).firstOrNull { x -> (0 until 48).any { y -> bmp.getColor(x, y) ushr 24 > 30 } } ?: -1
+    fun referencePixels(title: String, line: @androidx.compose.runtime.Composable () -> Unit): List<Int> {
+        val ref = ImageComposeScene(280, 64, Density(1f)) {
+            Column(Modifier.fillMaxWidth()) {
+                com.moriafly.salt.ui.Text(title, maxLines = 1)
+                Spacer(Modifier.height(2.dp))
+                line()
             }
         }
-        return texts to rightEdge
+        return try {
+            repeat(3) { ref.render().close() }
+            ref.render().use { image ->
+                Bitmap.makeFromImage(image).use { bmp ->
+                    List(280 * 64) { i -> bmp.getColor(i % 280, i / 280) }
+                }
+            }
+        } finally {
+            ref.close()
+        }
+    }
+    fun actualPixels(): List<Int> {
+        repeat(3) { scene.render().close() }
+        return scene.render().use { image ->
+            Bitmap.makeFromImage(image).use { bmp ->
+                List(280 * 64) { i -> bmp.getColor(i % 280, i / 280) }
+            }
+        }
+    }
+    fun artistRef(artist: String) = referencePixels("安徒生不后悔") {
+        com.moriafly.salt.ui.Text(
+            text = artist,
+            color = com.moriafly.salt.ui.SaltTheme.colors.subText,
+            style = com.moriafly.salt.ui.SaltTheme.textStyles.sub,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        )
+    }
+    fun nativeRef() = referencePixels("安徒生不后悔") {
+        timeSite.method.invoke(null, Modifier, currentComposer, 0, 1)
     }
     try {
-        val (initialTexts, initialWidth) = rendered()
-        check(initialTexts.firstOrNull() == "周杰伦") { "Expected artist substituted, got $initialTexts" }
-        check(initialWidth > 0) { "Artist was not drawn" }
+        val xuSongRef = artistRef("许嵩")
+        check(actualPixels() == xuSongRef) { "Expanded bar did not match artist pixels" }
 
-        emitTrack("exp1", "菊花台", "周杰伦", 12_000, 293_000)
-        val (tickTexts, tickWidth) = rendered()
-        check(tickTexts.firstOrNull() == "周杰伦" && tickWidth == initialWidth) {
-            "Artist changed or siblings reappeared on progress tick: texts=$tickTexts, width=$tickWidth vs $initialWidth"
-        }
+        // Change both position AND duration (the exact trigger that leaked 00:0403:50).
+        emitTrack("exp1", "安徒生不后悔", "许嵩", 5_000, 252_000)
+        check(actualPixels() == xuSongRef) { "Time/duration leaked through on progress update" }
 
         gap.showProgress = false
-        val (nativeTexts, nativeWidth) = rendered()
-        check(nativeTexts == listOf("00:12", "/", "04:53") && nativeWidth != initialWidth) {
-            "Expected native time text when showProgress=false, got texts=$nativeTexts, width=$nativeWidth"
-        }
+        check(actualPixels() == nativeRef()) { "Native time text not restored when showProgress=false" }
 
         gap.showProgress = true
-        emitTrack("exp2", "新歌", "方文山", 12_000, 293_000)
-        val (switchedTexts, _) = rendered()
-        check(switchedTexts.firstOrNull() == "方文山") { "Expected updated artist, got $switchedTexts" }
+        emitTrack("exp2", "安徒生不后悔", "周杰伦", 12_000, 293_000)
+        check(actualPixels() == artistRef("周杰伦")) { "Updated artist pixels did not match" }
 
         gap.close()
-        val (closedTexts, _) = rendered()
-        check(closedTexts == listOf("00:12", "/", "04:53")) {
-            "Native time text not restored on close: $closedTexts"
-        }
-        println("Expanded player bar artist preservation, ticks, switch and restore passed")
+        check(actualPixels() == nativeRef()) { "Native time text not restored on close" }
+        println("Expanded player bar artist preservation, ticks, duration change, switch and restore passed (pixel-exact)")
     } finally {
         gap.close()
         loadTrack(null)
