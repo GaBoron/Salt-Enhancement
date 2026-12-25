@@ -7,7 +7,6 @@ import com.xuncorp.spw.workshop.api.hook.HookRegistrar
 import com.xuncorp.spw.workshop.api.hook.MethodHookBuilder
 import com.xuncorp.spw.workshop.api.hook.MethodHookParam
 import java.io.File
-import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.nio.file.Path
 
@@ -16,7 +15,6 @@ internal class AudioImport(
     private val decoder: BassDecoder = BassDecoder(Path.of(System.getProperty("compose.application.resources.dir"))),
 ) : AutoCloseable {
     private val handles = mutableListOf<AutoCloseable>()
-    private val alias = ScopedValue.newInstance<Pair<File, String>>()
 
     @Volatile
     var formats = AudioFormats(false, false)
@@ -35,20 +33,6 @@ internal class AudioImport(
                     if (path !is String || !formats.canTryAlac(File(path).extension.lowercase())) return@after
                     val stream = decoder.openAlac(path, offset as Long, length as Long, flags as Int)
                     if (stream != 0) call.setResult(stream)
-                }
-            }
-            hook(host.read) {
-                before { call ->
-                    // Route only the synchronous read of this exact file through the selected reader.
-                    if (!alias.isBound) return@before
-                    val (file, reader) = alias.get()
-                    if (file != call.args[0]) return@before
-                    try {
-                        call.setResult(host.readAs.invoke(null, file, reader))
-                    } catch (failure: InvocationTargetException) {
-                        // A bad tag should follow the host's normal read-failure path.
-                        call.setThrowable(failure.targetException)
-                    }
                 }
             }
             hook(host.tag) { before(::importTag) }
@@ -85,12 +69,8 @@ internal class AudioImport(
         if (!file.isAbsolute || !file.isFile) return null
         if (ext in AudioFormats.sharedContainers && !file.isAudioOnlyMp4()) return null
         val info = decoder.probe(file, selected.canTryAlac(ext)) ?: return null
-        val original = when (val reader = selected.reader(ext, info.type)) {
-            null -> null
-            ext -> call.invokeOriginal()
-            else -> ScopedValue.where(alias, file to reader).call<Any?, Exception> { call.invokeOriginal() }
-        }
-        return host.track(file, info, original)
+        val original = runCatching { call.invokeOriginal() }.getOrNull()
+        return host.scan(file, info, original)
     }
 
     override fun close() {

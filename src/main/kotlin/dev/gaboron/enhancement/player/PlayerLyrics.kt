@@ -2,6 +2,7 @@ package dev.gaboron.enhancement.player
 
 import com.xuncorp.spw.workshop.api.WorkshopApi
 import kotlinx.coroutines.flow.StateFlow
+import java.lang.reflect.Modifier
 import java.lang.reflect.ParameterizedType
 
 /** SPW keeps the previous song's lyrics available while loading the next document. */
@@ -22,33 +23,70 @@ internal object PlayerLyrics {
     private val mediaTitle by lazy { stringGetter(sample, "title") }
     private val mediaArtist by lazy { stringGetter(sample, "artist") }
     private fun stringGetter(instance: Any, expected: String) = instance.javaClass.declaredMethods.single {
-        it.parameterCount == 0 && it.returnType == String::class.java && it.invoke(instance) == expected
+        !Modifier.isStatic(it.modifiers) &&
+            it.parameterCount == 0 &&
+            it.returnType == String::class.java &&
+            it.invoke(instance) == expected
     }
 
+    private val documentCtor by lazy {
+        document.returnType.getConstructor(String::class.java, List::class.java)
+    }
     private val empty by lazy {
-        val constructor = document.returnType.getConstructor(String::class.java, List::class.java)
-        val blank = constructor.newInstance("", emptyList<Any>())
-        val plain = constructor.newInstance("text", emptyList<Any>())
+        val blank = documentCtor.newInstance("", emptyList<Any>())
+        val plain = documentCtor.newInstance("text", emptyList<Any>())
         document.returnType.declaredMethods.single {
-            it.parameterCount == 0 && it.returnType == Boolean::class.java &&
-                it.invoke(blank) == true && it.invoke(plain) == false
+            !Modifier.isStatic(it.modifiers) &&
+                it.parameterCount == 0 &&
+                it.returnType == Boolean::class.java &&
+                it.invoke(blank) == true &&
+                it.invoke(plain) == false
         }
     }
-    private val lines by lazy {
-        document.returnType.declaredMethods.single { it.parameterCount == 0 && it.returnType == List::class.java }
-    }
     private val lineType by lazy {
-        (lines.genericReturnType as ParameterizedType).actualTypeArguments.single() as Class<*>
+        (monitor.getMethod("getLyricsLine").genericReturnType as ParameterizedType)
+            .actualTypeArguments.single() as Class<*>
     }
     private val sampleLine by lazy {
-        lineType.constructors.single().newInstance(1L, 2L, emptyList<Any>(), "translation")
+        val typedCtor = lineType.declaredConstructors.first {
+            it.genericParameterTypes.size >= 3 && it.genericParameterTypes[2] is ParameterizedType
+        }
+        val cellType = (typedCtor.genericParameterTypes[2] as ParameterizedType)
+            .actualTypeArguments.single() as Class<*>
+        val cell = cellType.constructors.single().newInstance(10L, 20L, "main-text")
+        val ctor = lineType.constructors.single()
+        val args = ctor.parameterTypes.mapIndexed { index, param ->
+            when {
+                index == 0 -> 1L
+                index == 1 -> 2L
+                index == 2 -> listOf(cell)
+                index == 3 -> "translation"
+                param == List::class.java -> emptyList<Any>()
+                param == Boolean::class.javaPrimitiveType -> false
+                param == Int::class.javaPrimitiveType -> 0xFFFF0
+                else -> null
+            }
+        }
+        ctor.newInstance(*args.toTypedArray())
     }
-    private fun longGetter(instance: Any, expected: Long) = instance.javaClass.declaredMethods.single {
-        it.parameterCount == 0 && it.returnType == Long::class.java && it.invoke(instance) == expected
+    private val lines by lazy {
+        val probe = documentCtor.newInstance("", listOf(sampleLine))
+        document.returnType.declaredMethods.single {
+            !Modifier.isStatic(it.modifiers) &&
+                it.parameterCount == 0 &&
+                it.returnType == List::class.java &&
+                (it.invoke(probe) as? List<*>)?.singleOrNull() === sampleLine
+        }
+    }
+    private fun longGetter(instance: Any, expected: Long) = instance.javaClass.declaredMethods.first {
+        !Modifier.isStatic(it.modifiers) &&
+            it.parameterCount == 0 &&
+            it.returnType == Long::class.java &&
+            it.invoke(instance) == expected
     }
     private val lineStart by lazy { longGetter(sampleLine, 1L) }
     private val lineEnd by lazy { longGetter(sampleLine, 2L) }
-    private val mainText by lazy { stringGetter(sampleLine, "") }
+    private val mainText by lazy { stringGetter(sampleLine, "main-text") }
 
     fun media() = observe("getMediaItem")
     fun currentLine() = observe("getLyricsLine")

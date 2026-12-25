@@ -63,15 +63,8 @@ internal fun checkSmtcLyrics() = runBlocking(Dispatchers.Main) {
     val executor = managerField("executor") as ExecutorService
     val item = Class.forName("com.xuncorp.pisces.PiscesMediaItem").constructors.single()
     fun song(id: String) = item.newInstance(id, card.title, card.artist, "", "", "")
-    val content = Class.forName("com.xuncorp.voxzen.service.PlaybackLyricsContent").constructors.single()
-    val document = content.parameterTypes[1].getConstructor(String::class.java, List::class.java)
-    fun element(type: java.lang.reflect.Type) = (type as ParameterizedType).actualTypeArguments.single() as Class<*>
-    val line = element(document.genericParameterTypes[1]).constructors.single()
-    val cell = element(line.genericParameterTypes[2]).constructors.single()
-    fun row(time: Long, text: String) = line.newInstance(
-        time, time + 1000, listOf(cell.newInstance(time, time + 1000, text)), "译文"
-    )
-    fun lyrics(id: String, vararg rows: Any) = content.newInstance(id, document.newInstance("", rows.toList()))
+    fun row(time: Long, text: String) = dev.gaboron.enhancement.ui.TestLyricsHost.line(time, time + 1000, text)
+    fun lyrics(id: String, vararg rows: Any) = dev.gaboron.enhancement.ui.TestLyricsHost.content(id, rows = rows.toList())
     val first = row(1000, " 第一句 🎶 ")
     val second = row(2000, "下一句")
     val blank = row(3000, " ")

@@ -489,18 +489,41 @@ internal class AlphabetIndex private constructor(
             val instructions = ClassFile.of().parse(combineBytes).methods()
                 .single { it.methodName().equalsString("invokeSuspend") }
                 .code().get().toList()
-            val keyClasses = instructions.indices.mapNotNull { i ->
-                val call = instructions[i] as? InvokeInstruction ?: return@mapNotNull null
-                if (call.owner().asInternalName() != PINYIN_OWNER || !call.name().equalsString("getPinyinGroupChar")) {
-                    return@mapNotNull null
+            val direct = findPinyinCharKeyClasses(instructions, loader)
+            if (direct.isNotEmpty()) return direct.single()
+            // SPW 1.21+ extracts album grouping into a helper returning Map.
+            val helperKeyClasses = instructions.filterIsInstance<InvokeInstruction>()
+                .filter {
+                    it.owner().asInternalName().startsWith("androidx/compose/ui/") &&
+                        it.type().stringValue().endsWith(")Ljava/util/Map;")
                 }
-                val nextCall = instructions.drop(i + 1).firstOrNull {
-                    it is InvokeInstruction && it.name().equalsString("<init>") && it.type().equalsString("(C)V")
-                } as? InvokeInstruction ?: return@mapNotNull null
-                loader.loadClass(nextCall.owner().asInternalName().replace('/', '.'))
-            }.distinct()
-            return keyClasses.single()
+                .flatMap { call ->
+                    val helperOwner = call.owner().asInternalName()
+                    val helperBytes = vmClass.getResourceAsStream("/$helperOwner.class")?.use { it.readBytes() }
+                        ?: return@flatMap emptyList()
+                    ClassFile.of().parse(helperBytes).methods()
+                        .filter { it.methodName() == call.name() && it.methodType() == call.type() }
+                        .flatMap { method ->
+                            findPinyinCharKeyClasses(method.code().orElse(null)?.toList().orEmpty(), loader)
+                        }
+                }
+                .distinct()
+            return helperKeyClasses.single()
         }
+
+        private fun findPinyinCharKeyClasses(
+            instructions: List<java.lang.classfile.CodeElement>,
+            loader: ClassLoader,
+        ): List<Class<*>> = instructions.indices.mapNotNull { i ->
+            val call = instructions[i] as? InvokeInstruction ?: return@mapNotNull null
+            if (call.owner().asInternalName() != PINYIN_OWNER || !call.name().equalsString("getPinyinGroupChar")) {
+                return@mapNotNull null
+            }
+            val nextCall = instructions.drop(i + 1).firstOrNull {
+                it is InvokeInstruction && it.name().equalsString("<init>") && it.type().equalsString("(C)V")
+            } as? InvokeInstruction ?: return@mapNotNull null
+            loader.loadClass(nextCall.owner().asInternalName().replace('/', '.'))
+        }.distinct()
 
         private fun singleCharField(type: Class<*>): Field =
             type.declaredFields.single {

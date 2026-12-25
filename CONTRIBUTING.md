@@ -31,7 +31,7 @@
 
 ## 运行检查
 
-当前适配 SPW 1.20.0。将 `$app` 改为本机 SPW 安装目录中的 `app` 文件夹，其中应包含 `ffmpeg-x64.dll`。下列检查使用 SPW 的运行时文件，省略 `-PspwApp` 会跳过宿主相关任务。
+当前适配 SPW 1.21.0。将 `$app` 改为本机 SPW 安装目录中的 `app` 文件夹，其中应包含 `ffmpeg-x64.dll`。下列检查使用 SPW 的运行时文件，省略 `-PspwApp` 会跳过宿主相关任务。
 
 ```powershell
 $app = 'D:\SteamLibrary\steamapps\common\Salt Player for Windows\app'

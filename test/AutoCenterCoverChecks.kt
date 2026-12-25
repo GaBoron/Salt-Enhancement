@@ -14,14 +14,9 @@ fun main() = runBlocking {
     withContext(Dispatchers.Main.immediate) {
         val item = Class.forName("com.xuncorp.pisces.PiscesMediaItem").constructors.single()
         fun track(id: String) = item.newInstance(id, "same title", "", "", "", "")
-        val result = Class.forName("com.xuncorp.voxzen.service.PlaybackLyricsContent").constructors.single()
-        val document = result.parameterTypes[1].getConstructor(String::class.java, List::class.java)
-        val lines = document.genericParameterTypes[1] as ParameterizedType
-        val line = (lines.actualTypeArguments.single() as Class<*>).constructors.single()
-            .newInstance(1000L, 2000L, emptyList<Any>(), "")
-        fun lyrics(id: String?, text: String = "", timed: Boolean = false) = result.newInstance(
-            id, document.newInstance(text, if (timed) listOf(line) else emptyList<Any>())
-        )
+        val line = dev.gaboron.enhancement.ui.TestLyricsHost.line(1000L, 2000L, "", "")
+        fun lyrics(id: String?, text: String = "", timed: Boolean = false) =
+            dev.gaboron.enhancement.ui.TestLyricsHost.content(id, text, if (timed) listOf(line) else emptyList())
 
         val config = Class.forName("com.xuncorp.voxzen.util.AppConfig")
         val settings = config.getField("INSTANCE").get(null)

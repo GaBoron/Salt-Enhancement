@@ -139,27 +139,25 @@ private suspend fun checkSeekPreviewPopup() {
     checkWorkshopSites(after = listOf(feature.surfaceSite))
     WorkshopUi.checkMethods(feature.hoverStateFactory)
 
-    val contentCtor = Class.forName("com.xuncorp.voxzen.service.PlaybackLyricsContent").constructors.single()
-    val documentCtor = contentCtor.parameterTypes[1].getConstructor(String::class.java, List::class.java)
-    fun element(type: java.lang.reflect.Type) = (type as ParameterizedType).actualTypeArguments.single() as Class<*>
-    val lineCtor = element(documentCtor.genericParameterTypes[1]).constructors.single()
-    val cellCtor = element(lineCtor.genericParameterTypes[2]).constructors.single()
-    fun row(start: Long, end: Long, text: String) = lineCtor.newInstance(
-        start, end, if (text.isEmpty()) emptyList<Any>() else listOf(cellCtor.newInstance(start, end, text)), "译文"
-    )
+    fun row(start: Long, end: Long, text: String) = dev.gaboron.enhancement.ui.TestLyricsHost.line(start, end, text)
     fun publish(id: String, vararg rows: Any) {
-        documents.value = contentCtor.newInstance(id, documentCtor.newInstance("", rows.toList()))
+        documents.value = dev.gaboron.enhancement.ui.TestLyricsHost.content(id, rows = rows.toList())
     }
 
     val stateType = feature.hoverStateFactory.returnType
     val stateCtor = stateType.constructors.single().apply { isAccessible = true }
-    val geometryType = stateCtor.parameterTypes[1]
+    val geometryType = stateCtor.parameterTypes.last()
     val geometryCtor = geometryType.getConstructor(Float::class.java, Long::class.java, Float::class.java, Byte::class.java)
         .apply { isAccessible = true }
     fun hoverState(timeMs: Long, x: Float = 200f): Any {
         val offset = Offset(x, 60f)
         val packed = offset.javaClass.getMethod("unbox-impl").invoke(offset) as Long
-        return stateCtor.newInstance(timeMs, geometryCtor.newInstance(0.5f, packed, 100f, 0.toByte()))
+        val geometry = geometryCtor.newInstance(0.5f, packed, 100f, 0.toByte())
+        return when (stateCtor.parameterCount) {
+            2 -> stateCtor.newInstance(timeMs, geometry)
+            3 -> stateCtor.newInstance(timeMs, 60_000L, geometry)
+            else -> error("Unexpected hover state constructor: $stateCtor")
+        }
     }
 
     val ui = DesktopUi(WorkshopApi::class.java, "player.mini")

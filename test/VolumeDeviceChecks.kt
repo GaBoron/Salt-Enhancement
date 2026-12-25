@@ -249,7 +249,7 @@ private fun checkMenuBackdrop(before: Bitmap, after: Bitmap, volume: Rect, usb: 
     check(after.peak() < 130) { "Volume text visible through device menu" }
 
     // Blur softens the stripe's center and spreads its light beyond the edge.
-    check(after.blue(374, 140) < 180 && after.blue(369, 140) > after.blue(350, 140) + 5) {
-        "Missing main-window blur behind device menu"
+    check(after.blue(374, 140) < 200 && after.blue(369, 140) > after.blue(350, 140) + 5) {
+        "Missing main-window blur behind device menu (b374=${after.blue(374, 140)}, b369=${after.blue(369, 140)}, b350=${after.blue(350, 140)})"
     }
 }

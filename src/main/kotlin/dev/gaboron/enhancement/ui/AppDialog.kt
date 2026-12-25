@@ -39,7 +39,18 @@ internal abstract class AppDialog : AutoCloseable {
 
     companion object {
         const val OWNER = "com.xuncorp.voxzen.ui.navigation.AppNavigationKt"
-        const val METHOD = "access\$Content"
-        const val CALLER = "com.xuncorp.voxzen.ui.navigation.ComposableSingletons\$AppNavigationKt"
+        const val METHOD = "AppNavigation"
+        val CALLER: String by lazy {
+            val targetOwner = OWNER.replace('.', '/')
+            with(DesktopUi(WorkshopApi::class.java, "main")) {
+                methods.single { method ->
+                    method.owner() != targetOwner && method.calls().any {
+                        it.owner().asInternalName() == targetOwner &&
+                            it.name().equalsString(METHOD) &&
+                            it.type().equalsString("(Landroidx/compose/runtime/Composer;I)V")
+                    }
+                }.owner().replace('/', '.')
+            }
+        }
     }
 }

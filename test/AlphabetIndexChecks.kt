@@ -253,15 +253,26 @@ private fun checkLiveBindingBuilders() {
                 .map { it.owner().asInternalName().substringAfter('$') }
                 .distinct().single() + ".class"
     )!!.use { it.readBytes() }
-    val albumCharClass = java.lang.classfile.ClassFile.of().parse(combineBytes).methods()
+    val combineCalls = java.lang.classfile.ClassFile.of().parse(combineBytes).methods()
         .single { it.methodName().equalsString("invokeSuspend") }.code().get().toList()
         .filterIsInstance<InvokeInstruction>()
+    val albumGroupingCalls = combineCalls + combineCalls
+        .filter {
+            it.owner().asInternalName().startsWith("androidx/compose/ui/") &&
+                it.type().stringValue().endsWith(")Ljava/util/Map;")
+        }
+        .flatMap { call ->
+            val helperBytes = vmClass.getResourceAsStream("/" + call.owner().asInternalName() + ".class")
+                ?.use { it.readBytes() } ?: return@flatMap emptyList()
+            java.lang.classfile.ClassFile.of().parse(helperBytes).methods()
+                .filter { it.methodName() == call.name() && it.methodType() == call.type() }
+                .flatMap { it.code().orElse(null)?.filterIsInstance<InvokeInstruction>().orEmpty() }
+        }
+    val albumCharClass = albumGroupingCalls
         .filter { it.name().equalsString("<init>") && it.type().equalsString("(C)V") }
         .map { loader.loadClass(it.owner().asInternalName().replace('/', '.')) }
         .distinct().single()
-    val albumYearClass = java.lang.classfile.ClassFile.of().parse(combineBytes).methods()
-        .single { it.methodName().equalsString("invokeSuspend") }.code().get().toList()
-        .filterIsInstance<InvokeInstruction>()
+    val albumYearClass = albumGroupingCalls
         .filter {
             it.name().equalsString("<init>") &&
                 it.type().equalsString("(I)V") &&

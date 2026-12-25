@@ -38,16 +38,21 @@ internal class AudioBindings(private val loader: ClassLoader) {
             it.parameterTypes.contentEquals(arrayOf(String::class.java, Long::class.java, Long::class.java, Int::class.java))
     }
     private val vri = load("com.xuncorp.spc.v.Vri")
-    val tag = load("com.xuncorp.voxzen.tag.TagParser").getMethod("readAudioTag", vri)
+    // SPW 1.21+ scans tracks through scanAudioTag; readAudioTag also delegates to it.
+    val tag = load("com.xuncorp.voxzen.tag.TagParser").declaredMethods.single {
+        it.name.substringBefore('$') == "scanAudioTag" &&
+            it.parameterTypes.contentEquals(arrayOf(vri))
+    }.apply { isAccessible = true }
     private val path = calls(tag.declaringClass, tag.name).single {
         it.owner().asInternalName().startsWith("androidx/") &&
             it.type().equalsString("(Lcom/xuncorp/spc/v/Vri;)Ljava/lang/String;")
     }.target(vri)
-    val read = load("org.jaudiotagger.audio.AudioFileIO").getMethod("read", File::class.java)
-    val readAs = read.declaringClass.getMethod("readAs", File::class.java, String::class.java)
-    private val duration = tag.returnType.getMethod("getDuration")
+    private val scanTag = tag.returnType.getMethod("getTag")
+    private val tagType = scanTag.returnType
+    private val createScan = tag.returnType.getConstructor(tagType, Boolean::class.java)
+    private val duration = tagType.getMethod("getDuration")
     private val replayGain = load("com.xuncorp.voxzen.data.entity.ReplayGain").getConstructor().newInstance()
-    private val createTag = tag.returnType.getConstructor(
+    private val createTag = tagType.getConstructor(
         String::class.java, String::class.java, String::class.java, String::class.java, String::class.java,
         Int::class.java, Int::class.java, Boolean::class.java,
         Long::class.java, Long::class.java, Long::class.java, Long::class.java,
@@ -55,6 +60,12 @@ internal class AudioBindings(private val loader: ClassLoader) {
     )
 
     fun file(location: Any) = File(path.invoke(null, location) as String)
+
+    fun scan(file: File, info: AudioInfo, original: Any?): Any {
+        val existing = original?.let { scanTag.invoke(it) }
+        if (existing != null && duration.invoke(existing) as Long > 0) return original
+        return createScan.newInstance(track(file, info, existing), true)
+    }
 
     fun track(file: File, info: AudioInfo, original: Any?): Any {
         if (original != null && duration.invoke(original) as Long > 0) return original

@@ -6,7 +6,7 @@ Salt Enhancement 是 Salt Player for Windows（SPW）的增强插件。
 
 ## 安装与权限
 
-当前适配 **SPW 1.20.0**。所有功能默认关闭，可按需开启。
+当前适配 **SPW 1.21.0**。所有功能默认关闭，可按需开启。
 
 1. 在 SPW 的「设置 → 创意工坊」中导入 `.spmod` 文件。
 2. 按下表授予所需权限，启用 Salt Enhancement。

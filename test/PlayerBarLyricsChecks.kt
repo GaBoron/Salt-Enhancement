@@ -45,19 +45,12 @@ internal suspend fun checkPlayerBarLyrics(
     checkExpandedLine: (shorten: () -> Unit) -> Unit,
     render: () -> Labels
 ) {
-    val content = Class.forName("com.xuncorp.voxzen.service.PlaybackLyricsContent").constructors.single()
-    val document = content.parameterTypes[1].getConstructor(String::class.java, List::class.java)
-    fun element(type: java.lang.reflect.Type) = (type as ParameterizedType).actualTypeArguments.single() as Class<*>
-    val line = element(document.genericParameterTypes[1]).constructors.single()
-    val cell = element(line.genericParameterTypes[2]).constructors.single()
-    fun row(time: Long, text: String) = line.newInstance(
-        time, time + 1000, listOf(cell.newInstance(time, time + 1000, text)), "译文"
-    )
+    fun row(time: Long, text: String) = dev.gaboron.enhancement.ui.TestLyricsHost.line(time, time + 1000, text)
     val monitor = Class.forName("com.xuncorp.voxzen.service.PlaybackMonitor")
     val emit = monitor.methods.single { it.name.substringBefore('$') == "updateLyricsLine" }
     fun active(value: Any?) { emit.invoke(monitor.getField("INSTANCE").get(null), value) }
     fun publish(id: String, vararg rows: Any) {
-        documents.value = content.newInstance(id, document.newInstance("", rows.toList()))
+        documents.value = dev.gaboron.enhancement.ui.TestLyricsHost.content(id, rows = rows.toList())
     }
 
     // Use SPW's unmodified renders as the reference for both lines, including

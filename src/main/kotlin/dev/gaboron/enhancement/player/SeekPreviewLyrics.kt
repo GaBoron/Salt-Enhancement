@@ -127,8 +127,15 @@ internal class SeekPreviewLyrics private constructor(
         }
     }
 
-    private fun formatTime(timeMs: Long): String =
-        formatTime?.invoke(null, timeMs, false) as? String ?: formatSeekTime(timeMs)
+    private fun formatTime(timeMs: Long): String {
+        val formatter = formatTime ?: return formatSeekTime(timeMs)
+        val formatted = when (formatter.parameterCount) {
+            1 -> formatter.invoke(null, timeMs)
+            2 -> formatter.invoke(null, timeMs, false)
+            else -> null
+        }
+        return formatted as? String ?: formatSeekTime(timeMs)
+    }
 
     override fun close() {
         active = false
@@ -165,15 +172,26 @@ internal class SeekPreviewLyrics private constructor(
                     it.returnType == stateType &&
                     it.parameterCount == 6
             }
-            val timeMsGetter = stateType.declaredMethods.single {
-                it.parameterCount == 0 && it.returnType == Long::class.java
-            }.apply { isAccessible = true }
-            val formatTime = runCatching {
+            val popupTextCalls = runCatching {
                 marked("MiniTimeHoverPopup.<anonymous>.<anonymous>").calls()
-                    .single { it.type().equalsString("(JZ)Ljava/lang/String;") }
-                    .target()
-                    .apply { isAccessible = true }
-            }.getOrNull()
+            }.getOrDefault(emptyList())
+            val stateInternal = stateType.name.replace('.', '/')
+            val timeMsGetter = popupTextCalls
+                .filter { it.owner().asInternalName() == stateInternal && it.type().equalsString("()J") }
+                .map { it.target() }
+                .distinct()
+                .singleOrNull()
+                ?.apply { isAccessible = true }
+                ?: stateType.declaredMethods.single {
+                    it.parameterCount == 0 && it.returnType == Long::class.java
+                }.apply { isAccessible = true }
+            val formatTime = popupTextCalls
+                .singleOrNull {
+                    it.type().equalsString("(J)Ljava/lang/String;") ||
+                        it.type().equalsString("(JZ)Ljava/lang/String;")
+                }
+                ?.target()
+                ?.apply { isAccessible = true }
             SeekPreviewLyrics(
                 surfaceSite = Site(surfaceMethod, popupClass.name),
                 hoverStateFactory = hoverStateFactory,

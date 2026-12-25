@@ -36,9 +36,9 @@ internal class ShuffleQueue : AutoCloseable {
         with(DesktopUi(WorkshopApi::class.java, "player.mini")) { marked("QueueControl").target().declaringClass.name }
     )
     private val position = with(desktop) {
-        marked("PlaybackQueuePopup").calls().single {
+        marked("PlaybackQueuePopup").calls().singleOrNull {
             it.type().stringValue().endsWith(")Landroidx/compose/ui/window/PopupPositionProvider;")
-        }.target()
+        }?.target()
     }
     private val nativeContent = with(desktop) { marked("PlaybackQueuePopupContent").target() }
     private val row = with(desktop) { marked("PlaybackQueueItem").target() }
@@ -62,7 +62,7 @@ internal class ShuffleQueue : AutoCloseable {
 
     @Composable
     private fun Content(popup: PopupState) {
-        val provider = position.invoke(null, currentComposer) as PopupPositionProvider
+        val provider = position?.invoke(null, currentComposer) as? PopupPositionProvider
         PopupMenu(popup.expend, popup::dismiss, popupPositionProvider = provider, scrollable = false) {
             val view = if (active) order.read(queue.collectAsState().value) else null
             if (view == null) {

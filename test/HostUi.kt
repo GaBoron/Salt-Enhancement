@@ -189,3 +189,40 @@ internal class TestNavigation {
         .getMethod("getLocalNavigator").invoke(null) as ProvidableCompositionLocal<Any>
     val albumSelected get() = history.last() == album
 }
+
+internal object TestLyricsHost {
+    private val contentCtor = Class.forName("com.xuncorp.voxzen.service.PlaybackLyricsContent").constructors.single()
+    private val documentCtor = contentCtor.parameterTypes[1].getConstructor(String::class.java, List::class.java)
+    private val lineType = (Class.forName("com.xuncorp.voxzen.service.PlaybackMonitor")
+        .getMethod("getLyricsLine").genericReturnType as java.lang.reflect.ParameterizedType)
+        .actualTypeArguments.single() as Class<*>
+    private val lineCtor = lineType.constructors.single()
+    private val cellCtor = run {
+        val typed = lineType.declaredConstructors.first {
+            it.genericParameterTypes.size >= 3 && it.genericParameterTypes[2] is java.lang.reflect.ParameterizedType
+        }
+        val cellType = (typed.genericParameterTypes[2] as java.lang.reflect.ParameterizedType)
+            .actualTypeArguments.single() as Class<*>
+        cellType.constructors.single()
+    }
+
+    fun line(start: Long, end: Long, text: String, translation: String = "译文"): Any {
+        val cells = if (text.isEmpty()) emptyList<Any>() else listOf(cellCtor.newInstance(start, end, text))
+        val args = lineCtor.parameterTypes.mapIndexed { index, param ->
+            when {
+                index == 0 -> start
+                index == 1 -> end
+                index == 2 -> cells
+                index == 3 -> translation
+                param == List::class.java -> emptyList<Any>()
+                param == Boolean::class.javaPrimitiveType -> false
+                param == Int::class.javaPrimitiveType -> 0xFFFF0
+                else -> null
+            }
+        }
+        return lineCtor.newInstance(*args.toTypedArray())
+    }
+
+    fun content(id: String?, plainText: String = "", rows: List<Any> = emptyList()): Any =
+        contentCtor.newInstance(id, documentCtor.newInstance(plainText, rows))
+}
