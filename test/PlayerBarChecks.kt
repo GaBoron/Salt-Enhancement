@@ -241,8 +241,11 @@ private suspend fun checkBarExpandedArtist() {
         Column(Modifier.fillMaxWidth()) {
             com.moriafly.salt.ui.Text("安徒生不后悔", maxLines = 1)
             Spacer(Modifier.height(2.dp))
-            timeSite.method.invoke(null, Modifier, currentComposer, 0, 1)
-            gap.ExpandedArtist()
+            // Mirror SPW 1.21+ MiniPlayerTrackInfo's AnimatedContent slot wrapping MiniTimeText.
+            Box(Modifier.fillMaxWidth()) {
+                timeSite.method.invoke(null, Modifier, currentComposer, 0, 1)
+                gap.ExpandedArtist()
+            }
         }
     }
     fun referencePixels(title: String, line: @androidx.compose.runtime.Composable () -> Unit): List<Int> {
