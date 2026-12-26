@@ -1,5 +1,6 @@
 package dev.gaboron.enhancement.player
 
+import dev.gaboron.enhancement.spwhooks.SpwHooks
 import com.xuncorp.spw.workshop.api.WorkshopApi
 import kotlinx.coroutines.flow.StateFlow
 import java.lang.reflect.Modifier
@@ -9,7 +10,7 @@ import java.lang.reflect.ParameterizedType
 internal object PlayerLyrics {
     private val loader = WorkshopApi::class.java.classLoader
     private val monitor = loader.loadClass("com.xuncorp.voxzen.service.PlaybackMonitor")
-    private val controller = loader.loadClass("com.xuncorp.voxzen.service.PlaybackController")
+    private val controller = loader.loadClass(SpwHooks.CONTROLLER)
     private val service = controller.methods.single { it.name.substringBefore('$') == "getService" }
     private val lyrics = service.returnType.methods.single { it.name.substringBefore('$') == "getLyricsContent" }
     private val contentType = loader.loadClass("com.xuncorp.voxzen.service.PlaybackLyricsContent")

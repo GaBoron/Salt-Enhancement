@@ -2,6 +2,7 @@
 
 package dev.gaboron.enhancement.cli
 
+import dev.gaboron.enhancement.spwhooks.SpwHooks
 import com.xuncorp.spw.workshop.api.PlaybackExtensionPoint.MediaItem
 import com.xuncorp.spw.workshop.api.PluginPermission
 import com.xuncorp.spw.workshop.api.WorkshopApi
@@ -57,7 +58,7 @@ internal class LibraryCommands(private val queue: Lazy<QueueCommands> = lazy { Q
 
 /** Bind the SPW queue on demand so basic commands still work if the desktop API changes. */
 internal class QueueCommands(loader: ClassLoader = WorkshopApi::class.java.classLoader) {
-    private val type = loader.loadClass("com.xuncorp.voxzen.service.PlaybackController")
+    private val type = loader.loadClass(SpwHooks.CONTROLLER)
     private val media = loader.loadClass("com.xuncorp.pisces.PiscesMediaItem")
     private val constructor = media.constructors.single { it.parameterCount == 6 }
     private val play = type.getMethod("addToPlay", media)

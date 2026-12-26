@@ -2,6 +2,7 @@
 
 package dev.gaboron.enhancement.player
 
+import dev.gaboron.enhancement.spwhooks.SpwHooks
 import androidx.compose.runtime.snapshotFlow
 import com.xuncorp.spw.workshop.api.WorkshopApi
 import com.xuncorp.spw.workshop.api.config.ConfigHelper
@@ -163,11 +164,11 @@ internal class PlayerVolume(loader: ClassLoader = WorkshopApi::class.java.classL
     private val selected = config.getMethod("getAudioOutputDeviceId")
     private val read = config.getMethod("getVolume")
     private val update = config.getMethod("updateVolume", Float::class.java)
-    private val controller = loader.loadClass("com.xuncorp.voxzen.service.PlaybackController")
+    private val controller = loader.loadClass(SpwHooks.CONTROLLER)
     // Reading the singleton before devices are ready would start SPW's playback service.
     private val player by lazy { controller.getField("INSTANCE").get(null) }
     private val current = controller.getMethod("getCurrentDeviceId")
-    private val change = controller.getMethod("changeVolume", Float::class.java)
+    private val change = SpwHooks(loader).resolve(SpwHooks.CHANGE_VOLUME)
     private val store = loader.loadClass("com.xuncorp.voxzen.util.Spkv")
     private val encode = store.getMethod("encode", String::class.java, Float::class.java)
 

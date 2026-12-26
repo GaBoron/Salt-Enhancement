@@ -1,5 +1,7 @@
 package dev.gaboron.enhancement.audio
 
+import dev.gaboron.enhancement.spwhooks.SpwHooks
+import dev.gaboron.enhancement.spwhooks.AudioHooks
 import java.io.File
 import java.lang.classfile.ClassFile
 import java.lang.classfile.instruction.InvokeInstruction
@@ -33,10 +35,7 @@ internal class AudioBindings(private val loader: ClassLoader) {
             })
         }
 
-    val stream = load("com.moriafly.bass.BASS").declaredMethods.single {
-        Modifier.isStatic(it.modifiers) && it.returnType == Int::class.java &&
-            it.parameterTypes.contentEquals(arrayOf(String::class.java, Long::class.java, Long::class.java, Int::class.java))
-    }
+    val stream = SpwHooks(loader).resolve(AudioHooks.FILE_STREAM)
     private val vri = load("com.xuncorp.spc.v.Vri")
     // SPW 1.21+ scans tracks through scanAudioTag; readAudioTag also delegates to it.
     val tag = load("com.xuncorp.voxzen.tag.TagParser").declaredMethods.single {

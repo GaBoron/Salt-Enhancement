@@ -1,5 +1,6 @@
 package dev.gaboron.enhancement.player
 
+import dev.gaboron.enhancement.spwhooks.SpwHooks
 import com.xuncorp.spw.workshop.api.WorkshopApi
 import kotlinx.coroutines.flow.StateFlow
 import java.lang.reflect.ParameterizedType
@@ -35,9 +36,9 @@ internal class PlaybackProgress {
 }
 
 internal class PlaybackSpeed {
-    private val controller = WorkshopApi::class.java.classLoader.loadClass("com.xuncorp.voxzen.service.PlaybackController")
+    private val controller = WorkshopApi::class.java.classLoader.loadClass(SpwHooks.CONTROLLER)
     private val instance = controller.getField("INSTANCE")
-    private val read = controller.getMethod("getPlaybackSpeed")
+    private val read = SpwHooks(controller.classLoader).resolve(SpwHooks.SPEED)
     private val write = controller.getMethod("setPreferredSpeed", Float::class.java)
 
     fun get() = read.invoke(instance.get(null)) as Float

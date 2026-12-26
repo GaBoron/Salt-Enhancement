@@ -2,6 +2,8 @@
 
 package dev.gaboron.enhancement.ui
 
+import dev.gaboron.enhancement.spwhooks.SpwHooks
+import dev.gaboron.enhancement.spwhooks.DesktopHooks
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,19 +40,10 @@ internal abstract class AppDialog : AutoCloseable {
     }
 
     companion object {
-        const val OWNER = "com.xuncorp.voxzen.ui.navigation.AppNavigationKt"
+        const val OWNER = SpwHooks.NAVIGATION
         const val METHOD = "AppNavigation"
         val CALLER: String by lazy {
-            val targetOwner = OWNER.replace('.', '/')
-            with(DesktopUi(WorkshopApi::class.java, "main")) {
-                methods.single { method ->
-                    method.owner() != targetOwner && method.calls().any {
-                        it.owner().asInternalName() == targetOwner &&
-                            it.name().equalsString(METHOD) &&
-                            it.type().equalsString("(Landroidx/compose/runtime/Composer;I)V")
-                    }
-                }.owner().replace('/', '.')
-            }
+            SpwHooks(WorkshopApi::class.java.classLoader).resolve(DesktopHooks.NAVIGATION).caller().name
         }
     }
 }

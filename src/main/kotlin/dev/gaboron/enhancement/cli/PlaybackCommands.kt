@@ -2,6 +2,7 @@
 
 package dev.gaboron.enhancement.cli
 
+import dev.gaboron.enhancement.spwhooks.SpwHooks
 import com.xuncorp.spw.workshop.api.WorkshopApi
 import dev.gaboron.enhancement.player.LyricsCopyFormat
 import dev.gaboron.enhancement.player.PlaybackProgress
@@ -69,7 +70,7 @@ internal class PlaybackCommands {
             "next" -> playback.next()
             "previous" -> playback.previous()
             "stop" -> {
-                val type = WorkshopApi::class.java.classLoader.loadClass("com.xuncorp.voxzen.service.PlaybackController")
+                val type = WorkshopApi::class.java.classLoader.loadClass(SpwHooks.CONTROLLER)
                 type.getMethod("stop").invoke(type.getField("INSTANCE").get(null))
             }
             "seek", "seek-forward-30", "seek-back-30" -> {

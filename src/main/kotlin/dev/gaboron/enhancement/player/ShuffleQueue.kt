@@ -5,6 +5,8 @@
 
 package dev.gaboron.enhancement.player
 
+import dev.gaboron.enhancement.spwhooks.SpwHooks
+import dev.gaboron.enhancement.spwhooks.QueueLayout
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -24,10 +26,6 @@ import com.xuncorp.spw.workshop.api.hook.HookRegistrar
 import dev.gaboron.enhancement.ui.DesktopUi
 import dev.gaboron.enhancement.ui.Site
 import kotlinx.coroutines.flow.StateFlow
-import java.lang.classfile.ClassFile
-import java.lang.classfile.Opcode
-import java.lang.classfile.instruction.FieldInstruction
-import java.lang.reflect.ParameterizedType
 
 internal class ShuffleQueue : AutoCloseable {
     private val desktop = DesktopUi(WorkshopApi::class.java, "player.queue")
@@ -45,12 +43,13 @@ internal class ShuffleQueue : AutoCloseable {
     private val clear = with(desktop) {
         methods.single { method -> method.calls().any { it.name().equalsString("clearPlaybackQueue") } }.target()
     }
-    private val controller = WorkshopApi::class.java.classLoader.loadClass("com.xuncorp.voxzen.service.PlaybackController")
-    private val getQueue = controller.getMethod("getPlaybackQueueState")
+    private val hooks = SpwHooks(WorkshopApi::class.java.classLoader)
+    private val controller = hooks.resolve(SpwHooks.PLAYBACK)
+    private val getQueue = hooks.resolve(SpwHooks.QUEUE_FLOW)
     private val play = controller.getMethod("playMusicAt", Int::class.java, Boolean::class.java)
     private val player by lazy { controller.getField("INSTANCE").get(null) }
     private val queue by lazy { getQueue.invoke(player) as StateFlow<*> }
-    val order = ShuffleOrder(getQueue.genericReturnType as ParameterizedType)
+    val order = ShuffleOrder(hooks.resolve(SpwHooks.QUEUE))
     private var handle: AutoCloseable? = null
     private var active by mutableStateOf(true)
 
@@ -114,35 +113,22 @@ internal class ShuffleQueue : AutoCloseable {
     }
 }
 
-internal class ShuffleOrder(flow: ParameterizedType) {
+internal class ShuffleOrder(private val layout: QueueLayout) {
     class View(val entries: List<*>, val index: Int)
 
-    val state = (flow.actualTypeArguments.single() as ParameterizedType).rawType as Class<*>
-    // SPW obfuscates both pairs of getters. Read the constructor's assignments
-    // in parameter order, independent of field names and reflection ordering.
-    private val fields = state.getResourceAsStream("/" + state.name.replace('.', '/') + ".class")!!.use { stream ->
-        ClassFile.of().parse(stream.readBytes()).methods().single { it.methodName().equalsString("<init>") }
-            .code().get().filterIsInstance<FieldInstruction>().filter { it.opcode() == Opcode.PUTFIELD }
-            .map { state.getDeclaredField(it.name().stringValue()).apply { check(trySetAccessible()) } }
-    }
-    private val random = fields[0].type.enumConstants.single { (it as Enum<*>).name == "Random" }
-    val item = ((fields[3].genericType as ParameterizedType).actualTypeArguments.single() as ParameterizedType)
-        .rawType as Class<*>
-    private val key = item.declaredMethods.single { it.parameterCount == 0 && it.returnType == Int::class.java && it.name != "hashCode" }
-    private val value = item.declaredMethods.single { it.parameterCount == 0 && it.returnType == Any::class.java }
-
-    init {
-        check(fields.map { it.type } == listOf(random.javaClass, List::class.java, Int::class.java,
-            List::class.java, Int::class.java, Boolean::class.java))
-    }
+    val state = layout.state()
+    val item = layout.entry()
+    private val random = layout.mode().returnType.enumConstants.single { (it as Enum<*>).name == "Random" }
+    private val key = layout.slot()
+    private val value = layout.media()
 
     fun id(entry: Any?) = key.invoke(entry) as Int
     fun media(entry: Any?) = value.invoke(entry)
 
     fun read(snapshot: Any?): View? {
-        if (snapshot == null || fields[0].get(snapshot) !== random) return null
-        val entries = fields[3].get(snapshot) as List<*>
-        val index = fields[4].getInt(snapshot)
+        if (snapshot == null || layout.mode().invoke(snapshot) !== random) return null
+        val entries = layout.shuffled().invoke(snapshot) as List<*>
+        val index = layout.shuffledIndex().invoke(snapshot) as Int
         return if (index in entries.indices) View(entries, index) else null
     }
 
