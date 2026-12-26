@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -33,11 +34,11 @@ internal class BarLyricMotion(
     private var outgoing: ImageBitmap? = null
     private var animation: Job? = null
     private var progress by mutableFloatStateOf(1f)
-    private var recording = false
+    private var recording by mutableStateOf(false)
     private var painted = false
 
     fun change(previous: BarLyric?, next: BarLyric?) {
-        if (next == null || previous?.trackId != next.trackId) {
+        if (next == null || previous?.timeline !== next.timeline) {
             clear()
             recording = next != null
             return

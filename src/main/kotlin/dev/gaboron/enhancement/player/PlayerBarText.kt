@@ -128,6 +128,7 @@ private class TrackLabels(
     private val column = Decoration(nodes)
     private val title = Decoration(nodes)
     private val artist = Decoration(nodes)
+    private val hints = Decoration(nodes)
     private val marqueeDisplay = if (marquee) watch.playerBarMarquee() else watch
     private fun display(line: Decoration) = if (expansion != null) watch.expandText(expansion, line) else marqueeDisplay
     private val titleDisplay = if (motion == null) display(title) else {
@@ -168,12 +169,13 @@ private class TrackLabels(
             if (useLyric) lyric?.text else null
         )
 
-        // When collapsed, each AnimatedContent slot wraps either the artist or the row of mouse hints.
-        // When expanded, MiniTimeText occupies index 2 and PlayerBarGap's optional artist owns its own marquee.
-        val slot = if (isCollapsed) labels?.getOrNull(2)?.childrenInfo?.lastOrNull() else null
-        val secondary = slot?.childrenInfo?.singleOrNull()
-        if (secondary?.hasText == true) artist.applyTo(secondary, artistDisplay, if (useLyric) lyric?.subtitle else null)
-        else artist.applyTo(secondary, watch)
+        // AnimatedContent keeps both slots while the pointer hints enter or exit.
+        // Only a direct text child is an artist. Never descend into the hint row.
+        val slots = if (isCollapsed) labels.orEmpty().drop(2).flatMap { it.childrenInfo } else emptyList()
+        val children = slots.flatMap { it.childrenInfo }
+        val secondary = children.firstOrNull { it.hasText }
+        artist.applyTo(secondary, artistDisplay, if (useLyric) lyric?.timeline?.subtitle else null)
+        hints.applyTo(children.firstOrNull { !it.hasText }, watch)
     }
 
     fun close() {
@@ -182,6 +184,7 @@ private class TrackLabels(
         column.restore()
         title.restore()
         artist.restore()
+        hints.restore()
     }
 }
 

@@ -89,6 +89,7 @@ internal object PlayerLyrics {
     private val mainText by lazy { stringGetter(sampleLine, "main-text") }
 
     fun media() = observe("getMediaItem")
+    fun lyricsTime() = observe("getLyricsTime")
     fun currentLine() = observe("getLyricsLine")
     private fun observe(name: String) = monitor.getMethod(name).invoke(monitor.getField("INSTANCE").get(null)) as StateFlow<*>
 

@@ -8,42 +8,67 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.merge
 
-internal data class BarLyric(val trackId: String, val text: String, val subtitle: String)
+internal data class BarLyric(val timeline: BarTimeline, val text: String)
 
-// Scope the subscriptions to the collapsed labels. A host binding failure must
-// leave SPW's original text in place instead of interrupting the composition.
+// Use the host lyric clock, including its offset. Never carry display history across seeks.
+internal class BarTimeline(item: Any, document: Any?) {
+    private val lines = PlayerLyrics.timedLines(PlayerLyrics.trackId(item), document)
+    private val lastStart = lines.lastOrNull { it.text.isNotEmpty() }?.startTime
+    val subtitle = listOf(PlayerLyrics.title(item), PlayerLyrics.artist(item))
+        .filter(String::isNotBlank).joinToString(" - ")
+
+    fun at(time: Long): BarLyric? {
+        if (time < 0 || lastStart == null) return null
+        val text = findLyricAt(lines, time)
+            ?: if (time < lastStart) {
+                lines.lastOrNull { it.startTime <= time && it.text.isNotEmpty() }?.text
+            } else null
+        return text?.let { BarLyric(this, it) }
+    }
+}
+
 @Composable
 internal fun currentBarLyric(documents: () -> StateFlow<*>): BarLyric? = produceState<BarLyric?>(null, documents) {
-    fun failed(error: Throwable) {
-        value = null
-        System.getLogger(BarLyric::class.java.name).log(System.Logger.Level.WARNING, "无法读取播放条歌词", error)
-    }
-    try {
-        val media = PlayerLyrics.media()
-        // Resolving the controller before a song is loaded would start the audio service.
-        media.first { it != null }
-        val content = documents()
-        val line = PlayerLyrics.currentLine()
-        merge(media, content, line).conflate().collect {
-            val item = media.value
-            val text = item?.let { PlayerLyrics.currentText(it, content.value, line.value) }
-            value = if (text == null) null else {
-                val subtitle = listOf(PlayerLyrics.title(item), PlayerLyrics.artist(item))
-                    .filter(String::isNotBlank).joinToString(" - ")
-                BarLyric(PlayerLyrics.trackId(item), text, subtitle)
+    var retryMillis = 250L
+    while (true) {
+        val failure = try {
+            val media = PlayerLyrics.media()
+            // Resolving the controller before a song is loaded would start the audio service.
+            media.first { it != null }
+            val content = documents()
+            val clock = PlayerLyrics.lyricsTime()
+            var lastItem: Any? = null
+            var lastDocument: Any? = null
+            var timeline: BarTimeline? = null
+            merge(media, content, clock).conflate().collect {
+                val item = media.value
+                val document = content.value
+                if (item !== lastItem || document !== lastDocument) {
+                    timeline = item?.let { BarTimeline(it, document) }
+                    lastItem = item
+                    lastDocument = document
+                }
+                value = timeline?.at(clock.value as Long)
+                retryMillis = 250L
             }
+            break
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            error
+        } catch (error: LinkageError) {
+            error
         }
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (failure: Exception) {
-        failed(failure)
-    } catch (failure: LinkageError) {
-        failed(failure)
+        value = null
+        System.getLogger(BarLyric::class.java.name).log(System.Logger.Level.WARNING, "无法读取播放条歌词", failure)
+        delay(retryMillis)
+        retryMillis = minOf(10_000L, retryMillis * 2)
     }
 }.value
 
@@ -54,16 +79,31 @@ internal class BarTextSubstitution {
     val active get() = applied != null
 
     fun show(config: SemanticsConfiguration?, text: String?) {
-        val existing = config?.getOrNull(SemanticsProperties.TextSubstitution)?.text
-        if (existing != null && existing != applied) return forget()
-        if (text == null) {
-            if (existing != null) config.getOrNull(SemanticsActions.ClearTextSubstitution)?.action?.invoke()
-            return forget()
+        if (config == null) return
+        val existing = config.getOrNull(SemanticsProperties.TextSubstitution)?.text
+        if (existing != applied) forget()
+        if (existing != null && !active) return
+        try {
+            if (text == null) {
+                if (active && config.getOrNull(SemanticsActions.ClearTextSubstitution)?.action?.invoke() == true) {
+                    forget()
+                }
+                return
+            }
+            val show = config.getOrNull(SemanticsActions.ShowTextSubstitution)?.action ?: return
+            if (existing == text && config.getOrNull(SemanticsProperties.IsShowingTextSubstitution) == true) return
+            if (existing != text) {
+                val set = config.getOrNull(SemanticsActions.SetTextSubstitution)?.action ?: return
+                if (!set(AnnotatedString(text))) return
+                // Show can fail independently. Retain ownership for retry or disposal.
+                applied = text
+            }
+            show(true)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            System.getLogger(javaClass.name).log(System.Logger.Level.WARNING, "无法替换播放条文字", error)
         }
-        if (config == null || existing == text) return
-        val set = config.getOrNull(SemanticsActions.SetTextSubstitution)?.action ?: return
-        val show = config.getOrNull(SemanticsActions.ShowTextSubstitution)?.action ?: return
-        if (set(AnnotatedString(text)) && show(true)) applied = text
     }
 
     fun forget() {

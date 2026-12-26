@@ -42,7 +42,14 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
     val geometry = with(ui) { marked("rememberMiniPlayerCapsuleGeometry").target().returnType }
         .constructors.single().newInstance(1f, false, 0f, 0.toByte())
     val documents = MutableStateFlow<Any?>(null)
-    val text = PlayerBarText(PlayerBarTextMode.Native) { documents }
+    var failBinding = false
+    val text = PlayerBarText(PlayerBarTextMode.Native) {
+        if (failBinding) {
+            failBinding = false
+            error("Simulated transient lyric binding failure")
+        }
+        documents
+    }
     var alpha by mutableFloatStateOf(1f)
     var barWidth by mutableIntStateOf(800)
     val long = "All The Times (Mandarin Version) - A Long Title"
@@ -94,6 +101,29 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
             text, documents,
             expanded = { currentSheet = if (it) expandedSheet else sheet },
             frame = { frame() },
+            retry = { original, expected ->
+                text.showLyrics = false
+                repeat(4) { advance() }
+                failBinding = true
+                text.showLyrics = true
+                repeat(4) { advance() }
+                check(!failBinding && frame() == original)
+                delay(350)
+                repeat(6) { advance() }
+                check(frame() == expected)
+            },
+            hover = { expected ->
+                if (scale == 1f) {
+                    scene.sendPointerEvent(PointerEventType.Move, Offset(100f, 20f))
+                    advance()
+                    delay(1100)
+                    repeat(24) { check(frame().title == expected.title) }
+                    check(frame().artist != expected.artist)
+                    scene.sendPointerEvent(PointerEventType.Move, Offset(400f, 20f))
+                    repeat(24) { check(frame().title == expected.title) }
+                    check(frame() == expected)
+                }
+            },
             checkExpandedLine = { shorten ->
                 alpha = 0f
                 repeat(15) { advance(32) }
@@ -101,7 +131,9 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
                 check(wide.title.maxOf { it % width } > 350 * scale)
                 shorten()
                 check(frame(expanded = true) == wide)
+                barWidth = 620
                 repeat(4) { frame(expanded = true) }
+                barWidth = 800
                 // Any outgoing text over the controls would fail frame's bounds check.
                 alpha = 1f
                 repeat(12) { frame() }
