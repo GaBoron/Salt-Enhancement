@@ -14,6 +14,8 @@ Copyright (c) 2026 GaBoron
 
 ## 接口与运行时依赖
 
+- [SPW Hook Helper](https://github.com/GaBoron/SPW-Hook-Helper) 用于适配 SPW 宿主内部接口，Copyright © 2026 GaBoron，采用 [GPL-3.0-only](https://github.com/GaBoron/SPW-Hook-Helper/blob/main/LICENSE)。插件内嵌该库，无需单独安装。完整许可与署名见包内 `classes/io/github/gaboron/spwhooks/` 下的 `LICENSE` 和 `NOTICE`。
+
 - 插件通过 Moriafly 的 [SPW Workshop API](https://github.com/Moriafly/spw-workshop-api) 接入 Salt Player for Windows，并使用配套的 Gradle 插件生成 `.spmod`。该上游项目采用 [Apache License 2.0](https://github.com/Moriafly/spw-workshop-api/blob/main/LICENSE)。
 - [构建配置](build.gradle.kts) 将 Workshop API、Kotlin 标准库、PF4J、Compose Foundation、Salt UI、JNA Platform 和 kotlinx.serialization JSON 声明为 `compileOnly` 依赖。运行时使用 SPW 提供的库。
 - [音频解码](src/main/kotlin/dev/gaboron/enhancement/audio/BassDecoder.kt) 使用 SPW 安装目录中的 `bass.dll` 和 `bassalac.dll`。插件包不附带这两个文件。

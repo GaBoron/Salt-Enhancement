@@ -70,7 +70,7 @@ val buildCliFixture = tasks.register<Exec>("buildCliFixture") {
 
 tasks.named<Zip>("plugin") {
     archiveFileName.set("${project.name}-${project.version}.spmod")
-    from("LICENSE")
+    from("LICENSE", "THIRD_PARTY_NOTICES.md")
     from(buildCli)
 }
 
