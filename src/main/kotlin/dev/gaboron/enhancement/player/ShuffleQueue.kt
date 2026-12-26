@@ -5,8 +5,7 @@
 
 package dev.gaboron.enhancement.player
 
-import dev.gaboron.enhancement.spwhooks.SpwHooks
-import dev.gaboron.enhancement.spwhooks.QueueLayout
+import io.github.gaboron.spwhooks.QueueLayout
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -27,29 +26,8 @@ import dev.gaboron.enhancement.ui.DesktopUi
 import dev.gaboron.enhancement.ui.Site
 import kotlinx.coroutines.flow.StateFlow
 
-internal class ShuffleQueue : AutoCloseable {
-    private val desktop = DesktopUi(WorkshopApi::class.java, "player.queue")
-    val site = Site(
-        with(desktop) { marked("PlaybackQueuePopup").target() },
-        with(DesktopUi(WorkshopApi::class.java, "player.mini")) { marked("QueueControl").target().declaringClass.name }
-    )
-    private val position = with(desktop) {
-        marked("PlaybackQueuePopup").calls().singleOrNull {
-            it.type().stringValue().endsWith(")Landroidx/compose/ui/window/PopupPositionProvider;")
-        }?.target()
-    }
-    private val nativeContent = with(desktop) { marked("PlaybackQueuePopupContent").target() }
-    private val row = with(desktop) { marked("PlaybackQueueItem").target() }
-    private val clear = with(desktop) {
-        methods.single { method -> method.calls().any { it.name().equalsString("clearPlaybackQueue") } }.target()
-    }
-    private val hooks = SpwHooks(WorkshopApi::class.java.classLoader)
-    private val controller = hooks.resolve(SpwHooks.PLAYBACK)
-    private val getQueue = hooks.resolve(SpwHooks.QUEUE_FLOW)
-    private val play = controller.getMethod("playMusicAt", Int::class.java, Boolean::class.java)
-    private val player by lazy { controller.getField("INSTANCE").get(null) }
-    private val queue by lazy { getQueue.invoke(player) as StateFlow<*> }
-    val order = ShuffleOrder(hooks.resolve(SpwHooks.QUEUE))
+internal class ShuffleQueue : io.github.gaboron.spwhooks.compose.QueuePopup(), AutoCloseable {
+    val order = ShuffleOrder(layout)
     private var handle: AutoCloseable? = null
     private var active by mutableStateOf(true)
 

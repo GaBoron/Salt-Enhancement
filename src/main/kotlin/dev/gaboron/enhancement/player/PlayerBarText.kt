@@ -223,12 +223,7 @@ private fun Modifier.expandText(expansion: TextExpansion, label: Decoration): Mo
     }
 }
 
-internal class PlayerBarNodes {
-    private val type = Modifier::class.java.classLoader.loadClass("androidx.compose.ui.node.LayoutNode")
-    private val children = type.getMethod("getChildrenInfo")
-    private val semantics = type.getMethod("getSemanticsConfiguration")
-    private val read = type.getMethod("getModifier")
-    private val write = type.getMethod("setModifier", Modifier::class.java)
+internal class PlayerBarNodes : io.github.gaboron.spwhooks.compose.LayoutNodes() {
 
     @Suppress("UNCHECKED_CAST")
     val LayoutInfo.childrenInfo get() = children.invoke(this) as List<LayoutInfo>

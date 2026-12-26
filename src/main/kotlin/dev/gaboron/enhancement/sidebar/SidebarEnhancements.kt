@@ -36,7 +36,7 @@ internal class SidebarEnhancements(private val registrar: HookRegistrar) : AutoC
             icons = SidebarIcons(rowNodes)
         }
         if (pin && compact == null) {
-            compact = CompactSidebar(SidebarBindings.resolve(ui), ::ensureSpacer).also {
+            compact = CompactSidebar(SidebarBindings.resolve(ui, RailWidth.value), ::ensureSpacer).also {
                 it.install(registrar, starting)
             }
         }

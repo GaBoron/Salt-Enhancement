@@ -2,8 +2,8 @@
 
 package dev.gaboron.enhancement.ui
 
-import dev.gaboron.enhancement.spwhooks.SpwHooks
-import dev.gaboron.enhancement.spwhooks.DesktopHooks
+import io.github.gaboron.spwhooks.SpwHooks
+import io.github.gaboron.spwhooks.DesktopHooks
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,7 +41,7 @@ internal abstract class AppDialog : AutoCloseable {
 
     companion object {
         const val OWNER = SpwHooks.NAVIGATION
-        const val METHOD = "AppNavigation"
+        val METHOD get() = SpwHooks(WorkshopApi::class.java.classLoader).resolve(DesktopHooks.NAVIGATION).target().name
         val CALLER: String by lazy {
             SpwHooks(WorkshopApi::class.java.classLoader).resolve(DesktopHooks.NAVIGATION).caller().name
         }

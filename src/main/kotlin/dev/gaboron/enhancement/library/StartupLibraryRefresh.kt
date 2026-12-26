@@ -1,5 +1,7 @@
 package dev.gaboron.enhancement.library
 
+import io.github.gaboron.spwhooks.library.LibraryRefresh
+
 import com.xuncorp.spw.workshop.api.PluginPermission
 import com.xuncorp.spw.workshop.api.WorkshopApi
 import kotlinx.coroutines.CancellationException
@@ -12,11 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.lang.classfile.ClassFile
-import java.lang.classfile.Opcode
-import java.lang.classfile.instruction.InvokeInstruction
 import java.lang.reflect.Method
-import java.lang.reflect.Modifier
 
 internal class StartupLibraryRefresh(private val warn: (String) -> Unit) : AutoCloseable {
     private var enabled = false
@@ -31,10 +29,7 @@ internal class StartupLibraryRefresh(private val warn: (String) -> Unit) : AutoC
         // Check the startup marker synchronously. A later plugin reload must not count as an app launch.
         pending = CoroutineScope(Dispatchers.Main).launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                val monitor = WorkshopApi::class.java.classLoader.loadClass("com.xuncorp.voxzen.util.StartupMonitor")
-                val instance = monitor.getField("INSTANCE").get(null)
-                val endTime = monitor.getMethod("getEndTime")
-                fun loaded() = (endTime.invoke(instance) as Long) > 0L
+                val loaded = LibraryRefresh.startupComplete()
                 if (loaded()) return@launch
 
                 // SPW sets the marker on the UI thread after loading the plugins and composing its main UI.
@@ -58,9 +53,7 @@ internal class StartupLibraryRefresh(private val warn: (String) -> Unit) : AutoC
     }
 
     private fun refreshIfIdle(refresh: Method) {
-        val refreshing = refresh.declaringClass.declaredMethods.single {
-            Modifier.isStatic(it.modifiers) && it.parameterCount == 0 && it.returnType == StateFlow::class.java
-        }.invoke(null) as StateFlow<*>
+        val refreshing = LibraryRefresh.active(refresh)
         // Starting a second scan would cancel the host's current job.
         if (refreshing.value == false) refresh.invoke(null)
     }
@@ -83,17 +76,5 @@ internal class StartupLibraryRefresh(private val warn: (String) -> Unit) : AutoC
     }
 }
 
-/** Locate SPW's relocated MusicLibraryManager through its built-in refresh action. */
-internal fun resolveLibraryRefresh(): Method {
-    val loader = WorkshopApi::class.java.classLoader
-    val handler = loader.loadClass("com.xuncorp.voxzen.service.hotkey.HotkeyActionHandlerDesktopKt")
-    val bytes = checkNotNull(handler.getResourceAsStream(handler.simpleName + ".class")).use { it.readBytes() }
-    val action = ClassFile.of().parse(bytes).methods().single { it.methodName().equalsString("handleHotkeyAction") }
-    return action.code().get().filterIsInstance<InvokeInstruction>()
-        .filter { it.opcode() == Opcode.INVOKESTATIC && it.type().equalsString("()V") }
-        .mapNotNull { call ->
-            val owner = loader.loadClass(call.owner().asInternalName().replace('/', '.'))
-            val original = owner.getAnnotation(Metadata::class.java)?.data2?.firstOrNull()
-            if (original?.endsWith("/MusicLibraryManager;") == true) owner.getMethod(call.name().stringValue()) else null
-        }.single()
-}
+
+internal fun resolveLibraryRefresh(): Method = LibraryRefresh.resolve()

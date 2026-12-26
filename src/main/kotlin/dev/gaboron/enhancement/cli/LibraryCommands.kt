@@ -2,7 +2,7 @@
 
 package dev.gaboron.enhancement.cli
 
-import dev.gaboron.enhancement.spwhooks.SpwHooks
+import io.github.gaboron.spwhooks.playback.QueueInsertion
 import com.xuncorp.spw.workshop.api.PlaybackExtensionPoint.MediaItem
 import com.xuncorp.spw.workshop.api.PluginPermission
 import com.xuncorp.spw.workshop.api.WorkshopApi
@@ -57,15 +57,7 @@ internal class LibraryCommands(private val queue: Lazy<QueueCommands> = lazy { Q
 }
 
 /** Bind the SPW queue on demand so basic commands still work if the desktop API changes. */
-internal class QueueCommands(loader: ClassLoader = WorkshopApi::class.java.classLoader) {
-    private val type = loader.loadClass(SpwHooks.CONTROLLER)
-    private val media = loader.loadClass("com.xuncorp.pisces.PiscesMediaItem")
-    private val constructor = media.constructors.single { it.parameterCount == 6 }
-    private val play = type.getMethod("addToPlay", media)
-    private val add = type.methods.single { it.name == "addToPlayNext" && it.parameterCount == 2 }
-    private val positions = add.parameterTypes.first().enumConstants.associateBy { (it as Enum<*>).name }
-    private val player by lazy { type.getField("INSTANCE").get(null) }
-
+internal class QueueCommands(loader: ClassLoader = WorkshopApi::class.java.classLoader) : QueueInsertion(loader) {
     fun submit(command: String, track: MediaItem) {
         val item = constructor.newInstance(track.id, track.title, track.artist, track.album, track.albumArtist, track.path)
         if (command == "play") {

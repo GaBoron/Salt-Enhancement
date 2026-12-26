@@ -13,7 +13,6 @@ import com.xuncorp.spw.workshop.api.hook.HookRegistrar
 import dev.gaboron.enhancement.ui.DesktopUi
 import dev.gaboron.enhancement.ui.Site
 import java.lang.reflect.Method
-import java.lang.reflect.Modifier
 
 internal class VolumeDevicePicker private constructor(
     val site: Site,
@@ -56,24 +55,13 @@ internal class VolumeDevicePicker private constructor(
 
     companion object {
         fun resolve(host: Class<*>): VolumeDevicePicker {
-            // Scope the replacement to the popup's content lambda. The audio
-            // settings screen calls the same VolumeItem and already has the picker.
-            val caller = with(DesktopUi(host, "player.popup")) {
-                marked("VolumePopup").calls().single {
-                    it.type().equalsString("()Lkotlin/jvm/functions/Function3;")
-                }.owner().asInternalName().replace('/', '.')
-            }
-            return with(DesktopUi(host, "screen.audioengine")) {
-                fun item(name: String) = marked(name).target().also {
-                    check(Modifier.isStatic(it.modifiers) && it.returnType == Void.TYPE)
-                    check(it.parameterTypes.toList() == listOf(Composer::class.java, Int::class.java))
-                }
+            return with(io.github.gaboron.spwhooks.compose.VolumeTargets.resolve(host)) {
                 val cutout = runCatching { DeviceMenuCutout(host.classLoader) }.onFailure {
                     System.getLogger(VolumeDevicePicker::class.java.name).log(
                         System.Logger.Level.WARNING, "当前 SaltUI 不支持设备菜单裁剪，沿用原生菜单背景", it
                     )
                 }.getOrNull()
-                VolumeDevicePicker(Site(item("VolumeItem"), caller), item("DevicesItem"), cutout)
+                VolumeDevicePicker(site, devices, cutout)
             }
         }
     }
@@ -81,19 +69,7 @@ internal class VolumeDevicePicker private constructor(
 
 // SaltUI clips a parent panel behind submenus, but treats ItemDropdown as
 // a separate popup. Reuse its animated glass surface as the parent's cutout.
-private class DeviceMenuCutout(private val loader: ClassLoader) {
-    private fun type(name: String) = loader.loadClass("com.moriafly.salt.ui.$name")
-    private fun Class<*>.field(name: String) = getDeclaredField(name).apply { isAccessible = true }
-    private fun Class<*>.getter(name: String) = getDeclaredMethod(name).apply { isAccessible = true }
-
-    private val backdrop = type("popup.PopupMenuBackdropKt").getMethod("getLocalPopupBackdrop")
-        .invoke(null) as CompositionLocal<*>
-    private val children = type("popup.PopupMenuPanelKt").field("LocalMenuChildCutoutSource")
-        .get(null) as CompositionLocal<*>
-    private val source = type("popup.PopupBackdrop").field("source")
-    private val surfaces = GlassSource::class.java.field("surfaces")
-    private val properties = type("material.GlassSource\$GlassSurface").getter("getProperties")
-    private val density = type("material.GlassSource\$SurfaceElement").getter("getDensity")
+private class DeviceMenuCutout(loader: ClassLoader) : io.github.gaboron.spwhooks.compose.PopupGlass(loader) {
 
     @Composable
     fun ClipParent(menuDensity: Density) {

@@ -12,21 +12,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlin.math.abs
 
-internal class SmoothProgress(private val speed: () -> Float = PlaybackSpeed()::get) : AutoCloseable {
+internal class SmoothProgress(private val speed: () -> Float = PlaybackSpeed()::get) : io.github.gaboron.spwhooks.compose.ProgressTargets(), AutoCloseable {
     private val progress = PlaybackProgress()
     private val handles = mutableListOf<AutoCloseable>()
     private var active by mutableStateOf(true)
     private var display by mutableStateOf<ProgressDisplay?>(null)
-    val site = with(DesktopUi(WorkshopApi::class.java, "player.mini")) {
-        Site(marked("MiniTimeSeekbar").target(), marked("MiniPlayer").owner().replace('/', '.'))
-    }
-
-    // MiniSeekBar reports a fraction to the parent for drawing. The parent has
-    // one such setter, separate from the hover preview and the actual seek.
-    val setter = site.method.declaringClass.declaredMethods.single {
-        it.parameterTypes.toList() == listOf(MutableFloatState::class.java, Float::class.java) &&
-            it.returnType == Unit::class.java
-    }
 
     fun install(registrar: HookRegistrar) {
         try {

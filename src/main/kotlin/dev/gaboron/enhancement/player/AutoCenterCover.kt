@@ -1,5 +1,7 @@
 package dev.gaboron.enhancement.player
 
+import io.github.gaboron.spwhooks.playback.LyricsPanel
+
 import androidx.compose.runtime.snapshotFlow
 import com.xuncorp.spw.workshop.api.WorkshopApi
 import kotlinx.coroutines.CancellationException
@@ -78,15 +80,4 @@ internal class AutoCenterCover(
     override fun close() {
         observer?.cancel()
     }
-}
-
-private object LyricsPanel {
-    private val config = WorkshopApi::class.java.classLoader.loadClass("com.xuncorp.voxzen.util.AppConfig")
-    private val read = config.getMethod("getPlaybackScreenLyricsVisible")
-    private val update = config.getMethod("updatePlaybackScreenLyricsVisible", Boolean::class.java)
-    private val settings by lazy { config.getField("INSTANCE").get(null) }
-
-    var visible: Boolean
-        get() = read.invoke(settings) as Boolean
-        set(value) { update.invoke(settings, value) }
 }

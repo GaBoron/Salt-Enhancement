@@ -84,7 +84,7 @@ fun hostCheck(name: String, entry: String, purpose: String) = tasks.register<Jav
     onlyIf("Supply -PspwApp=<SPW app directory>") { spwApp.isPresent }
     mainClass.set("dev.gaboron.enhancement.$entry")
     jvmArgs("--enable-native-access=ALL-UNNAMED")
-    classpath = sourceSets.test.get().output + sourceSets.main.get().output
+    classpath = sourceSets.test.get().output + sourceSets.main.get().output + configurations.getByName("embeddedHooks")
     if (spwApp.isPresent) {
         val app = file(spwApp.get())
         classpath += files(app.resolve("ffmpeg-x64.dll"))
@@ -125,4 +125,24 @@ tasks.test {
     dependsOn(checkSidebar, checkPlayerBar, checkSeekPreviewLyrics, checkShuffleQueue, checkLyricsCopy, checkAutoCenterCover, checkKeepAwake, checkShortcuts,
         checkPosition, checkLibraryRefresh, checkSmtc, checkPluginUpdates, checkCli)
     enabled = false
+}
+
+val hookVersion = "1.21.0-dev25-r1"
+val embeddedHooks = configurations.create("embeddedHooks") {
+    isCanBeConsumed = false
+    isTransitive = false
+}
+dependencies.add(embeddedHooks.name, "io.github.gaboron:spw-hook-helper:$hookVersion")
+configurations.compileOnly { extendsFrom(embeddedHooks) }
+configurations.testImplementation { extendsFrom(embeddedHooks) }
+
+tasks.named<Zip>("plugin") {
+    into("classes") {
+        from(embeddedHooks.elements.map { files ->
+            val jar = files.single().asFile
+            check(jar.name == "spw-hook-helper-$hookVersion.jar") { "Unexpected SPW Hook Helper: $jar" }
+            zipTree(jar)
+        })
+        include("io/github/gaboron/spwhooks/**", "META-INF/spw-hook-helper.kotlin_module")
+    }
 }

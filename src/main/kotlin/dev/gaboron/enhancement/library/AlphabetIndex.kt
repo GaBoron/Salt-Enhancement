@@ -2,6 +2,8 @@
 
 package dev.gaboron.enhancement.library
 
+import io.github.gaboron.spwhooks.library.*
+
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
@@ -20,17 +22,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.xuncorp.spw.workshop.api.hook.HookRegistrar
-import dev.gaboron.enhancement.ui.DesktopUi
 import dev.gaboron.enhancement.ui.Site
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import java.lang.classfile.ClassFile
-import java.lang.classfile.MethodModel
-import java.lang.classfile.instruction.ConstantInstruction
-import java.lang.classfile.instruction.InvokeInstruction
 import java.lang.reflect.Field
 import java.lang.reflect.Method
-import java.lang.reflect.Modifier as ReflectModifier
 import java.util.Collections
 import java.util.WeakHashMap
 
@@ -92,19 +88,7 @@ internal class GridIndexBinding(
     private val groupsGetter: Method,
     private val descendingGetter: Method?,
 ) {
-    fun extractStateFromLambda(contentLambda: Any?): Any? {
-        if (contentLambda == null) return null
-        val fields = contentLambda.javaClass.declaredFields.filterNot { ReflectModifier.isStatic(it.modifiers) }
-        val exact = fields.firstOrNull { stateType.isAssignableFrom(it.type) }
-        if (exact != null && exact.trySetAccessible()) return exact.get(contentLambda)
-        for (field in fields) {
-            if (field.type == Any::class.java && field.trySetAccessible()) {
-                val value = field.get(contentLambda)
-                if (stateType.isInstance(value)) return value
-            }
-        }
-        return null
-    }
+    fun extractStateFromLambda(contentLambda: Any?) = GridTargets.extractStateFromLambda(stateType, contentLambda)
 
     fun build(state: Any?, paddingValues: PaddingValues): AlphabetIndexData? {
         if (state == null) return null
@@ -307,227 +291,15 @@ internal class AlphabetIndex private constructor(
     }
 
     companion object {
-        private const val SCROLLBAR_OWNER = "com/xuncorp/voxzen/ui/component/"
-        private const val LAZY_GRID_OWNER = "androidx/compose/foundation/lazy/grid/LazyGridDslKt"
-        private const val PINYIN_OWNER = "com/xuncorp/voxzen/util/StringUtilKt"
+        private fun GroupFields.builder() = GroupIndexBuilder(keyField, itemsField, charKeyType, charKeyField, hasHeader)
+        private fun GridTargets.binding() = GridIndexBinding(gridCallSite, scrollbarSite, stateType, builder.builder(), groupsGetter, descendingGetter)
 
-        fun resolve(host: Class<*>): AlphabetIndex {
-            val loader = host.classLoader
-            val trackUi = DesktopUi(host, "screen.track")
-            val artistUi = DesktopUi(host, "screen.artist")
-            val albumUi = DesktopUi(host, "screen.album")
-            return AlphabetIndex(
-                tracks = resolveTracks(trackUi, loader),
-                artists = resolveArtists(artistUi, loader),
-                albums = resolveAlbums(albumUi, loader),
+        fun resolve(host: Class<*>) = with(LibraryIndexTargets.resolve(host)) {
+            AlphabetIndex(
+                TrackIndexBinding(tracks.trackLazyCallSite, tracks.scrollbarSite, tracks.builder.builder(),
+                    tracks.selectableStateGetter, tracks.lazyListStateGetter),
+                artists.binding(), albums.binding()
             )
         }
-
-        private fun resolveTracks(ui: DesktopUi, loader: ClassLoader): TrackIndexBinding = with(ui) {
-            val screenOwner = marked("TrackScreen").owner()
-            val success = markedIn(screenOwner, "Success")
-            val trackLazy = marked("TrackLazyColumn")
-            val trackLazyMethod = trackLazy.target()
-            val trackLazyOwner = trackLazy.owner()
-            val trackLazyCall = success.calls().single {
-                it.owner().asInternalName() == trackLazyOwner && it.name().equalsString(trackLazyMethod.name)
-            }
-            check(trackLazyCall.type().equalsString(trackLazy.methodType().stringValue()))
-            val trackStateType = trackLazyMethod.parameterTypes[2]
-            val selectableGetter = trackStateType.declaredMethods.single {
-                !ReflectModifier.isStatic(it.modifiers) &&
-                    it.parameterCount == 0 &&
-                    it.returnType.name.startsWith("androidx.compose.ui.")
-            }.apply { isAccessible = true }
-            val lazyListGetter = selectableGetter.returnType.declaredMethods.single {
-                !ReflectModifier.isStatic(it.modifiers) &&
-                    it.parameterCount == 0 &&
-                    it.returnType == LazyListState::class.java
-            }.apply { isAccessible = true }
-            val scrollbarCaller = findScrollbarCaller(trackLazyOwner)
-            val scrollbar = findScrollbarCall(scrollbarCaller)
-            val (keyField, itemsField) = resolveIndexedGroupFields(trackLazyOwner, loader)
-            val charKeyType = resolveTrackCharKey(marked("rememberTrackQuickJumpItems"), loader)
-            val charKeyField = singleCharField(charKeyType)
-            TrackIndexBinding(
-                trackLazyCallSite = Site(trackLazyMethod, screenOwner.replace('/', '.')),
-                scrollbarSite = Site(scrollbar.target(), scrollbarCaller.owner().replace('/', '.')),
-                builder = GroupIndexBuilder(keyField, itemsField, charKeyType, charKeyField, hasHeader = true),
-                selectableStateGetter = selectableGetter,
-                lazyListStateGetter = lazyListGetter,
-            )
-        }
-
-        private fun resolveArtists(ui: DesktopUi, loader: ClassLoader): GridIndexBinding = with(ui) {
-            val screenOwner = marked("ArtistScreen").owner()
-            val content = markedIn(screenOwner, "Content")
-            val stateType = content.target().parameterTypes[0]
-            val groupsGetter = uniqueGetter(stateType, List::class.java)
-            val scrollbarCaller = findScrollbarCaller(screenOwner)
-            val gridCall = findLazyGridCall(scrollbarCaller)
-            val scrollbar = findScrollbarCall(scrollbarCaller)
-            val (keyField, itemsField) = resolveIndexedGroupFields(screenOwner, loader)
-            GridIndexBinding(
-                gridCallSite = Site(gridCall.target(), scrollbarCaller.owner().replace('/', '.')),
-                scrollbarSite = Site(scrollbar.target(), scrollbarCaller.owner().replace('/', '.')),
-                stateType = stateType,
-                builder = GroupIndexBuilder(keyField, itemsField, Char::class.javaObjectType, null, hasHeader = false),
-                groupsGetter = groupsGetter,
-                descendingGetter = null,
-            )
-        }
-
-        private fun resolveAlbums(ui: DesktopUi, loader: ClassLoader): GridIndexBinding = with(ui) {
-            val screenOwner = marked("AlbumScreen").owner()
-            val content = markedIn(screenOwner, "Content")
-            val stateType = content.target().parameterTypes[0]
-            val groupsGetter = uniqueGetter(stateType, List::class.java)
-            val descendingGetter = findDescendingGetter(markedIn(screenOwner, "ToolButtons"), stateType)
-            val scrollbarCaller = findScrollbarCaller(screenOwner)
-            val gridCall = findLazyGridCall(scrollbarCaller)
-            val scrollbar = findScrollbarCall(scrollbarCaller)
-            val (keyField, itemsField) = resolveIndexedGroupFields(screenOwner, loader)
-            val charKeyType = resolveAlbumCharKey(markedIn(screenOwner, "albumViewModel"), loader)
-            val charKeyField = singleCharField(charKeyType)
-            GridIndexBinding(
-                gridCallSite = Site(gridCall.target(), scrollbarCaller.owner().replace('/', '.')),
-                scrollbarSite = Site(scrollbar.target(), scrollbarCaller.owner().replace('/', '.')),
-                stateType = stateType,
-                builder = GroupIndexBuilder(keyField, itemsField, charKeyType, charKeyField, hasHeader = false),
-                groupsGetter = groupsGetter,
-                descendingGetter = descendingGetter,
-            )
-        }
-
-        private fun DesktopUi.markedIn(owner: String, name: String): MethodModel {
-            val marker = "com.xuncorp.voxzen.ui."
-            return methods.single { method ->
-                method.owner() == owner && method.code().get().any { element ->
-                    element is ConstantInstruction &&
-                        element.constantValue().toString().let { text ->
-                            text.startsWith(marker) && text.contains(".$name (")
-                        }
-                }
-            }
-        }
-
-        private fun DesktopUi.findScrollbarCaller(owner: String): MethodModel =
-            methods.single { method ->
-                method.owner() == owner && method.calls().any(::isScrollbarCall)
-            }
-
-        private fun DesktopUi.findLazyGridCall(method: MethodModel): InvokeInstruction =
-            method.calls().single {
-                it.owner().asInternalName() == LAZY_GRID_OWNER && it.name().equalsString("LazyVerticalGrid")
-            }
-
-        private fun DesktopUi.findScrollbarCall(method: MethodModel): InvokeInstruction =
-            method.calls().single(::isScrollbarCall)
-
-        private fun isScrollbarCall(call: InvokeInstruction): Boolean =
-            call.owner().asInternalName().startsWith(SCROLLBAR_OWNER) &&
-                call.type().stringValue().startsWith(
-                    "(Landroidx/compose/foundation/layout/BoxScope;" +
-                        "Landroidx/compose/foundation/gestures/ScrollableState;" +
-                        "Landroidx/compose/ui/Modifier;"
-                )
-
-        private fun uniqueGetter(type: Class<*>, returnType: Class<*>): Method =
-            type.declaredMethods.single {
-                !ReflectModifier.isStatic(it.modifiers) && it.parameterCount == 0 && it.returnType == returnType
-            }.apply { isAccessible = true }
-
-        private fun DesktopUi.findDescendingGetter(toolButtons: MethodModel, stateType: Class<*>): Method {
-            val stateInternal = stateType.name.replace('.', '/')
-            val getterName = toolButtons.calls()
-                .filter { it.owner().asInternalName() == stateInternal && it.type().equalsString("()Z") }
-                .map { it.name().stringValue() }
-                .distinct()
-                .single()
-            return stateType.getDeclaredMethod(getterName).apply { isAccessible = true }
-        }
-
-        private fun DesktopUi.resolveIndexedGroupFields(owner: String, loader: ClassLoader): Pair<Field, Field> {
-            val groupClass = methods
-                .filter { it.owner() == owner }
-                .flatMap { it.calls() }
-                .filter { it.type().equalsString("()Ljava/util/List;") && it.owner().asInternalName().startsWith("androidx/compose/ui/") }
-                .map { it.owner().asInternalName() }
-                .distinct()
-                .map { loader.loadClass(it.replace('/', '.')) }
-                .single { type ->
-                    val fields = type.declaredFields.filterNot { ReflectModifier.isStatic(it.modifiers) }
-                    fields.size == 2 &&
-                        fields[0].type == Any::class.java &&
-                        fields[1].type == List::class.java
-                }
-            val fields = groupClass.declaredFields.filterNot { ReflectModifier.isStatic(it.modifiers) }
-            return fields[0].apply { isAccessible = true } to fields[1].apply { isAccessible = true }
-        }
-
-        private fun DesktopUi.resolveTrackCharKey(quickJumpHelper: MethodModel, loader: ClassLoader): Class<*> =
-            quickJumpHelper.calls()
-                .filter { it.type().equalsString("()C") && it.owner().asInternalName().startsWith("androidx/compose/ui/") }
-                .map { loader.loadClass(it.owner().asInternalName().replace('/', '.')) }
-                .distinct()
-                .single()
-
-        private fun DesktopUi.resolveAlbumCharKey(viewModelFactory: MethodModel, loader: ClassLoader): Class<*> {
-            val vmClass = viewModelFactory.target().returnType
-            val vmBytes = checkNotNull(vmClass.getResourceAsStream("/" + vmClass.name.replace('.', '/') + ".class")) {
-                "无法读取 AlbumViewModel 字节码"
-            }.use { it.readBytes() }
-            val combineInternal = ClassFile.of().parse(vmBytes).methods()
-                .flatMap { it.code().orElse(null)?.filterIsInstance<InvokeInstruction>().orEmpty() }
-                .filter { it.name().equalsString("<init>") && it.owner().asInternalName().startsWith(vmClass.name.replace('.', '/') + "$") }
-                .map { it.owner().asInternalName() }
-                .distinct()
-                .single()
-            val combineBytes = checkNotNull(vmClass.getResourceAsStream("/$combineInternal.class")) {
-                "无法读取 AlbumViewModel 排序逻辑字节码"
-            }.use { it.readBytes() }
-            val instructions = ClassFile.of().parse(combineBytes).methods()
-                .single { it.methodName().equalsString("invokeSuspend") }
-                .code().get().toList()
-            val direct = findPinyinCharKeyClasses(instructions, loader)
-            if (direct.isNotEmpty()) return direct.single()
-            // SPW 1.21+ extracts album grouping into a helper returning Map.
-            val helperKeyClasses = instructions.filterIsInstance<InvokeInstruction>()
-                .filter {
-                    it.owner().asInternalName().startsWith("androidx/compose/ui/") &&
-                        it.type().stringValue().endsWith(")Ljava/util/Map;")
-                }
-                .flatMap { call ->
-                    val helperOwner = call.owner().asInternalName()
-                    val helperBytes = vmClass.getResourceAsStream("/$helperOwner.class")?.use { it.readBytes() }
-                        ?: return@flatMap emptyList()
-                    ClassFile.of().parse(helperBytes).methods()
-                        .filter { it.methodName() == call.name() && it.methodType() == call.type() }
-                        .flatMap { method ->
-                            findPinyinCharKeyClasses(method.code().orElse(null)?.toList().orEmpty(), loader)
-                        }
-                }
-                .distinct()
-            return helperKeyClasses.single()
-        }
-
-        private fun findPinyinCharKeyClasses(
-            instructions: List<java.lang.classfile.CodeElement>,
-            loader: ClassLoader,
-        ): List<Class<*>> = instructions.indices.mapNotNull { i ->
-            val call = instructions[i] as? InvokeInstruction ?: return@mapNotNull null
-            if (call.owner().asInternalName() != PINYIN_OWNER || !call.name().equalsString("getPinyinGroupChar")) {
-                return@mapNotNull null
-            }
-            val nextCall = instructions.drop(i + 1).firstOrNull {
-                it is InvokeInstruction && it.name().equalsString("<init>") && it.type().equalsString("(C)V")
-            } as? InvokeInstruction ?: return@mapNotNull null
-            loader.loadClass(nextCall.owner().asInternalName().replace('/', '.'))
-        }.distinct()
-
-        private fun singleCharField(type: Class<*>): Field =
-            type.declaredFields.single {
-                !ReflectModifier.isStatic(it.modifiers) && it.type == Char::class.javaPrimitiveType
-            }.apply { isAccessible = true }
     }
 }

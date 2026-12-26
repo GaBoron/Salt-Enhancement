@@ -163,9 +163,10 @@ private fun checkQueue(host: CliHost) = runBlocking {
     check(QueueStub.actions == listOf("play", "AfterCurrent", "AtQueueEnd"))
 }
 
-private class Song(val id: String, val title: String, val artist: String, val album: String, val author: String, val path: String)
+internal class Song(val id: String, val title: String, val artist: String, val album: String, val author: String, val path: String)
 
-private object QueueStub {
+// Match the public JVM visibility of the host controller across the library boundary.
+internal object QueueStub {
     enum class Position { AfterCurrent, AtQueueEnd }
     val actions = mutableListOf<String>()
     fun addToPlay(item: Song) {

@@ -2,6 +2,8 @@
 
 package dev.gaboron.enhancement.sidebar
 
+import io.github.gaboron.spwhooks.compose.iconSpacer as resolveSpacer
+
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.*
@@ -13,15 +15,7 @@ import androidx.compose.ui.unit.dp
 import com.moriafly.salt.ui.SaltTheme
 import dev.gaboron.enhancement.ui.DesktopUi
 import dev.gaboron.enhancement.ui.Site
-
-internal fun DesktopUi.iconSpacer(): Site {
-    val layout = marked("sidebar.SidebarItemLayout")
-    val spacer = layout.calls().single {
-        it.owner().asInternalName() == "androidx/compose/foundation/layout/SpacerKt" &&
-            it.name().equalsString("Spacer")
-    }.target()
-    return Site(spacer, layout.owner().replace('/', '.'))
-}
+internal fun DesktopUi.iconSpacer(): Site = resolveSpacer()
 
 internal class SidebarIcons(private val nodes: SidebarRowNodes) : AutoCloseable {
     private var active by mutableStateOf(true)
@@ -49,13 +43,7 @@ internal class SidebarIcons(private val nodes: SidebarRowNodes) : AutoCloseable 
     }
 }
 
-internal class SidebarRowNodes {
-    private val node = Modifier::class.java.classLoader.loadClass("androidx.compose.ui.node.LayoutNode")
-    private val children = node.getMethod("getChildrenInfo")
-    private val attached = node.getMethod("isAttached")
-    private val deactivated = node.getMethod("isDeactivated")
-    private val read = node.getMethod("getModifier")
-    private val write = node.getMethod("setModifier", Modifier::class.java)
+internal class SidebarRowNodes : io.github.gaboron.spwhooks.compose.LayoutNodes() {
 
     // Desktop route rows have horizontal insets only. Playlist rows add vertical
     // padding and use the same 28 dp box for artwork, so size alone is ambiguous.

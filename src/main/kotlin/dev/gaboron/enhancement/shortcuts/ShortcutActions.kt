@@ -2,6 +2,8 @@
 
 package dev.gaboron.enhancement.shortcuts
 
+import io.github.gaboron.spwhooks.navigation.Screen
+
 import com.xuncorp.spw.workshop.api.PlaybackExtensionPoint.LyricsLine
 import com.xuncorp.spw.workshop.api.WorkshopApi
 import dev.gaboron.enhancement.player.PlaybackProgress
@@ -70,14 +72,14 @@ internal fun shortcutActions(playback: WorkshopApi.Playback): List<Shortcut> = b
     desktop("页面导航") {
         val ui = PageNavigation()
         add(Shortcut("collapse-player", "收起播放页", ui::collapse))
-        add(Shortcut("open-tracks", "打开音轨", ui.open("Track")))
-        add(Shortcut("open-albums", "打开专辑", ui.open("Album")))
-        add(Shortcut("open-artists", "打开艺术家", ui.open("Artist")))
-        add(Shortcut("open-folders", "打开文件夹", ui.open("Folder")))
-        add(Shortcut("open-effects", "打开音效设置", ui.open("SoundEffects")))
-        add(Shortcut("open-settings", "打开设置", ui.open("Settings")))
-        add(Shortcut("open-workshop", "打开创意工坊", ui.open("Workshop")))
-        add(Shortcut("open-shortcuts", "打开键盘快捷键设置", ui.open("KeyboardShortcut")))
+        add(Shortcut("open-tracks", "打开音轨", ui.open(Screen.Track)))
+        add(Shortcut("open-albums", "打开专辑", ui.open(Screen.Album)))
+        add(Shortcut("open-artists", "打开艺术家", ui.open(Screen.Artist)))
+        add(Shortcut("open-folders", "打开文件夹", ui.open(Screen.Folder)))
+        add(Shortcut("open-effects", "打开音效设置", ui.open(Screen.SoundEffects)))
+        add(Shortcut("open-settings", "打开设置", ui.open(Screen.Settings)))
+        add(Shortcut("open-workshop", "打开创意工坊", ui.open(Screen.Workshop)))
+        add(Shortcut("open-shortcuts", "打开键盘快捷键设置", ui.open(Screen.KeyboardShortcut)))
     }
 }
 

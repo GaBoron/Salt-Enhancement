@@ -123,13 +123,4 @@ internal class PlayerKeepAwake(
     }
 }
 
-// Observe the host sheet, including when another plugin supplies the page content.
-internal fun playerSheetSite(): Site = with(DesktopUi(WorkshopApi::class.java)) {
-    val player = marked("surface.PlayerBottomSheet")
-    val scaffold = player.calls().single {
-        it.owner().asInternalName() == "com/moriafly/salt/ui/BottomSheetScaffoldKt" &&
-            it.name().stringValue().startsWith("BottomSheetScaffold-")
-    }.target()
-    check(scaffold.parameterTypes.getOrNull(2) == BottomSheetState::class.java)
-    Site(scaffold, player.owner().replace('/', '.'))
-}
+internal fun playerSheetSite() = io.github.gaboron.spwhooks.compose.playerSheetSite()

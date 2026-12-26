@@ -70,12 +70,8 @@ internal class SmtcLyrics(
     }
 }
 
-private val manager = WorkshopApi::class.java.classLoader.loadClass("com.xuncorp.voxzen.service.JmtcManager")
-
-// Workshop cannot hook a suspend function. Observe its synchronous JMTC executor task.
-internal val mediaUpdate = manager.declaredMethods.single {
-    it.name.substringBefore('$') == "updateMediaProperties" && it.returnType == Void.TYPE
-}
+private val manager = io.github.gaboron.spwhooks.playback.MediaSession.manager(WorkshopApi::class.java.classLoader)
+internal val mediaUpdate = io.github.gaboron.spwhooks.playback.MediaSession.metadata(manager)
 
 // A late cover or tag refresh replaces the metadata, even when the current line hasn't changed.
 private fun observeMetadata(refresh: () -> Unit): AutoCloseable {
@@ -88,19 +84,7 @@ private fun observeMetadata(refresh: () -> Unit): AutoCloseable {
 }
 
 /** Use the host's JMTC thread and session. Replacing all media properties would reload cover art on every line. */
-private class SmtcDisplay(private val failed: (Throwable) -> Unit) : AutoCloseable {
-    private val instance = manager.getField("INSTANCE").get(null)
-    private val submit = manager.getDeclaredMethod("submitTask", Function1::class.java).apply {
-        check(trySetAccessible())
-    }
-    private val adapterType = manager.classLoader.loadClass("io.github.selemba1000.windows.SMTCAdapter")
-    private val title = adapterType.getMethod("getMusicTitle")
-    private val artist = adapterType.getMethod("getMusicArtist")
-    private val albumArtist = adapterType.getMethod("getMusicAlbumArtist")
-    private val setTitle = adapterType.getMethod("setMusicTitle", WString::class.java)
-    private val setArtist = adapterType.getMethod("setMusicArtist", WString::class.java)
-    private val setAlbumArtist = adapterType.getMethod("setMusicAlbumArtist", WString::class.java)
-    private val update = adapterType.getMethod("update")
+private class SmtcDisplay(private val failed: (Throwable) -> Unit) : io.github.gaboron.spwhooks.playback.MediaDisplay(manager), AutoCloseable {
     @Volatile private var closed = false
 
     private data class Fields(val title: String, val artist: String, val albumArtist: String) {
@@ -115,7 +99,6 @@ private class SmtcDisplay(private val failed: (Throwable) -> Unit) : AutoCloseab
 
     // Accessed only on the JMTC executor.
     private var applied: Applied? = null
-    private var adapterField: java.lang.reflect.Field? = null
 
     fun show(song: String?, lyric: String?) {
         val task: (Any) -> Unit = { session ->
@@ -123,11 +106,7 @@ private class SmtcDisplay(private val failed: (Throwable) -> Unit) : AutoCloseab
             val text = lyric.takeUnless { closed }
             if (text != null || applied != null) {
                 try {
-                    val field = adapterField ?: session.javaClass.declaredFields.single { it.type == adapterType }.also {
-                        check(it.trySetAccessible())
-                        adapterField = it
-                    }
-                    render(field.get(session), song, text)
+                    render(adapter(session), song, text)
                 } catch (failure: Exception) {
                     if (closed) throw failure // Let SPW log a failed restore on its executor.
                     failed(failure)

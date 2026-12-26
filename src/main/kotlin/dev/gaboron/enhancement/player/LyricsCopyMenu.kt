@@ -72,12 +72,4 @@ internal class LyricsCopyMenu(
     }
 }
 
-// The native submenu captures the SPL action and its enabled flag. Append to its
-// scope after SPW has added the original item, leaving the rest of the flyout intact.
-internal fun lyricsSubmenu(): Method = with(DesktopUi(WorkshopApi::class.java, "player.popup")) {
-    val menu = marked("PlayerMoreMenuFlyout")
-    val parameters = listOf(Function0::class.java, Boolean::class.java, PopupMenuScope::class.java)
-    menu.target().declaringClass.declaredMethods.single {
-        it.parameterTypes.toList() == parameters && it.returnType == Unit::class.java
-    }
-}
+internal fun lyricsSubmenu() = io.github.gaboron.spwhooks.compose.lyricsSubmenu()

@@ -2,7 +2,7 @@
 
 package dev.gaboron.enhancement.cli
 
-import dev.gaboron.enhancement.spwhooks.SpwHooks
+import io.github.gaboron.spwhooks.playback.PlaybackWindow
 import com.xuncorp.spw.workshop.api.WorkshopApi
 import dev.gaboron.enhancement.player.LyricsCopyFormat
 import dev.gaboron.enhancement.player.PlaybackProgress
@@ -69,10 +69,7 @@ internal class PlaybackCommands {
             "toggle" -> if (playback.isPlaying()) playback.pause() else playback.play()
             "next" -> playback.next()
             "previous" -> playback.previous()
-            "stop" -> {
-                val type = WorkshopApi::class.java.classLoader.loadClass(SpwHooks.CONTROLLER)
-                type.getMethod("stop").invoke(type.getField("INSTANCE").get(null))
-            }
+            "stop" -> PlaybackWindow.stop()
             "seek", "seek-forward-30", "seek-back-30" -> {
                 val input = when (command) {
                     "seek-forward-30" -> "+30"
@@ -133,20 +130,15 @@ internal class PlaybackCommands {
 }
 
 private class CliWindows {
-    private val type = WorkshopApi::class.java.classLoader.loadClass("com.xuncorp.voxzen.util.AppConfig")
-    private val config = type.getField("INSTANCE").get(null)
-
-    fun show(visible: Boolean) {
-        type.getMethod("updateMainWindowVisible", Boolean::class.java).invoke(config, visible)
-    }
+    fun show(visible: Boolean) = PlaybackWindow.show(visible)
 
     fun lyrics(argument: String) {
         val enabled = when (argument.lowercase()) {
             "on", "开", "1" -> true
             "off", "关", "0" -> false
-            "", "toggle" -> !(type.getMethod("getDesktopLyrics").invoke(config) as Boolean)
+            "", "toggle" -> !PlaybackWindow.desktopLyrics()
             else -> invalid("请指定 on、off 或 toggle。")
         }
-        type.getMethod("setDesktopLyrics", Boolean::class.java).invoke(config, enabled)
+        PlaybackWindow.setLyrics(enabled)
     }
 }

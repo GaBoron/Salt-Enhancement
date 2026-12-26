@@ -13,7 +13,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moriafly.salt.ui.SaltTheme
-import java.lang.reflect.Method
 
 // SPW reserves 48 dp for the app icon before the Windows title bar toggle.
 internal val RailWidth = 48.dp
@@ -34,23 +33,10 @@ internal fun Modifier.pinnedSidebar(width: Dp, titleHeight: Dp): Modifier =
 
 // Skia can still paint the first glyph when the native label measures to zero width.
 // Change only the two label styles. Icons use the same foreground colors as the labels.
-internal class CompactStyle(factory: Method) {
-    private val type = factory.returnType
-    private val fields = type.declaredFields.filterNot { java.lang.reflect.Modifier.isStatic(it.modifiers) }
-    private val constructor = type.declaredConstructors.single { constructor ->
-        constructor.parameterTypes.toList() == fields.map { it.type }
+internal fun io.github.gaboron.spwhooks.compose.SidebarStyle.iconsOnly(original: Any): Any {
+    val values = fields.map { field ->
+        val value = field.get(original)
+        if (value is TextStyle) value.copy(fontSize = 0.sp, letterSpacing = 0.sp) else value
     }
-
-    init {
-        check(fields.count { it.type == TextStyle::class.java } == 2)
-        check(fields.all { it.trySetAccessible() } && constructor.trySetAccessible())
-    }
-
-    fun iconsOnly(original: Any): Any {
-        val values = fields.map { field ->
-            val value = field.get(original)
-            if (value is TextStyle) value.copy(fontSize = 0.sp, letterSpacing = 0.sp) else value
-        }
-        return constructor.newInstance(*values.toTypedArray())
-    }
+    return constructor.newInstance(*values.toTypedArray())
 }
