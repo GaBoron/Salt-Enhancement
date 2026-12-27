@@ -1,12 +1,12 @@
 package dev.gaboron.enhancement.smtc
 
 import com.sun.jna.WString
+import dev.gaboron.enhancement.player.TimedLyricLine
 import dev.gaboron.enhancement.ui.WorkshopUi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
-import java.lang.reflect.ParameterizedType
 import java.lang.reflect.Proxy
 import java.net.JarURLConnection
 import java.util.concurrent.ExecutorService
@@ -57,29 +57,106 @@ private fun managerField(name: String) = mediaUpdate.declaringClass.getDeclaredF
     get(null)
 }
 
+private fun checkSmtcLyricTimeline() {
+    check(resolveSmtcLyric(emptyList(), 1_000, playing = true) == null)
+    check(resolveSmtcLyric(listOf(TimedLyricLine(1_000, 4_000, "A")), -1, playing = true) == null)
+    check(resolveSmtcLyric(listOf(TimedLyricLine(1_000, 4_000, "A")), 2_000, playing = false) == null)
+
+    // Seamless transition, short gap (<= 0.5s), medium gap (1.5s), long gap (6.0s), outro.
+    val timed = listOf(
+        TimedLyricLine(2_000, 4_000, "IntroAfter"),
+        TimedLyricLine(4_000, 6_000, "Seamless"),
+        TimedLyricLine(6_300, 8_000, "ShortGap"),
+        TimedLyricLine(9_500, 11_000, "MediumGap"),
+        TimedLyricLine(11_000, 14_000, ""),
+        TimedLyricLine(17_000, 19_000, "LongGap"),
+    )
+    // Intro + 0.5s lead-in.
+    check(resolveSmtcLyric(timed, 1_499, true) == null)
+    check(resolveSmtcLyric(timed, 1_500, true) == "IntroAfter")
+    check(resolveSmtcLyric(timed, 1_500, false) == null)
+    // Seamless: active line is not pre-empted by next line's 0.5s lead-in.
+    check(resolveSmtcLyric(timed, 3_600, true) == "IntroAfter")
+    check(resolveSmtcLyric(timed, 3_999, true) == "IntroAfter")
+    check(resolveSmtcLyric(timed, 4_000, true) == "Seamless")
+    // Short gap (0.3s): once finished, immediately lead into next line.
+    check(resolveSmtcLyric(timed, 5_999, true) == "Seamless")
+    check(resolveSmtcLyric(timed, 6_000, true) == "ShortGap")
+    // Medium gap (1.5s): hold previous until 0.5s before next, never flashing song title.
+    check(resolveSmtcLyric(timed, 8_000, true) == "ShortGap")
+    check(resolveSmtcLyric(timed, 8_999, true) == "ShortGap")
+    check(resolveSmtcLyric(timed, 9_000, true) == "MediumGap")
+    // Long gap (6.0s, with blank cue): hold 1.5s, fall back to title, lead in 0.5s early.
+    check(resolveSmtcLyric(timed, 11_000, true) == "MediumGap")
+    check(resolveSmtcLyric(timed, 12_499, true) == "MediumGap")
+    check(resolveSmtcLyric(timed, 12_500, true) == null)
+    check(resolveSmtcLyric(timed, 16_499, true) == null)
+    check(resolveSmtcLyric(timed, 16_500, true) == "LongGap")
+    // Outro: hold 1.5s after last line ends, then fall back to title.
+    check(resolveSmtcLyric(timed, 19_000, true) == "LongGap")
+    check(resolveSmtcLyric(timed, 20_499, true) == "LongGap")
+    check(resolveSmtcLyric(timed, 20_500, true) == null)
+
+    // Start-only lines (endTime <= startTime): 5s hold, or blank cue + 1.5s capped at 5s.
+    val startOnly = listOf(
+        TimedLyricLine(1_000, 1_000, "First"),
+        TimedLyricLine(12_000, 12_000, "Second"),
+        TimedLyricLine(14_000, 14_000, ""),
+        TimedLyricLine(22_000, 22_000, "Last"),
+    )
+    check(resolveSmtcLyric(startOnly, 500, true) == "First")
+    check(resolveSmtcLyric(startOnly, 5_999, true) == "First")
+    check(resolveSmtcLyric(startOnly, 6_000, true) == null)
+    check(resolveSmtcLyric(startOnly, 11_499, true) == null)
+    check(resolveSmtcLyric(startOnly, 11_500, true) == "Second")
+    check(resolveSmtcLyric(startOnly, 13_999, true) == "Second")
+    check(resolveSmtcLyric(startOnly, 15_499, true) == "Second")
+    check(resolveSmtcLyric(startOnly, 15_500, true) == null)
+    check(resolveSmtcLyric(startOnly, 21_500, true) == "Last")
+    check(resolveSmtcLyric(startOnly, 26_999, true) == "Last")
+    check(resolveSmtcLyric(startOnly, 27_000, true) == null)
+
+    // Overlapping lines: keep the longer-running line active and in post-line hold.
+    val overlap = listOf(
+        TimedLyricLine(1_000, 8_000, "Main"),
+        TimedLyricLine(4_000, 6_000, "Echo"),
+    )
+    check(resolveSmtcLyric(overlap, 5_000, true) == "Echo")
+    check(resolveSmtcLyric(overlap, 7_000, true) == "Main")
+    check(resolveSmtcLyric(overlap, 9_000, true) == "Main")
+    check(resolveSmtcLyric(overlap, 9_500, true) == null)
+}
+
 internal fun checkSmtcLyrics() = runBlocking(Dispatchers.Main) {
+    checkSmtcLyricTimeline()
     WorkshopUi.checkMethods(mediaUpdate)
     val card = MediaCard().apply { install() }
     val executor = managerField("executor") as ExecutorService
     val item = Class.forName("com.xuncorp.pisces.PiscesMediaItem").constructors.single()
     fun song(id: String) = item.newInstance(id, card.title, card.artist, "", "", "")
-    fun row(time: Long, text: String) = dev.gaboron.enhancement.ui.TestLyricsHost.line(time, time + 1000, text)
+    fun row(start: Long, end: Long, text: String) = dev.gaboron.enhancement.ui.TestLyricsHost.line(start, end, text)
     fun lyrics(id: String, vararg rows: Any) = dev.gaboron.enhancement.ui.TestLyricsHost.content(id, rows = rows.toList())
-    val first = row(1000, " 第一句 🎶 ")
-    val second = row(2000, "下一句")
-    val blank = row(3000, " ")
+    val first = row(1_000, 2_000, " 第一句 🎶 ")
+    val second = row(5_000, 6_000, "下一句")
+    val startOnly = row(10_000, 10_000, "仅首行")
     val media = MutableStateFlow<Any?>(null)
-    val documents = MutableStateFlow(lyrics("a", first, second, blank))
-    val monitor = Class.forName("com.xuncorp.voxzen.service.PlaybackMonitor")
-    val emit = monitor.methods.single { it.name.substringBefore('$') == "updateLyricsLine" }
-    fun active(value: Any?) { emit.invoke(monitor.getField("INSTANCE").get(null), value) }
+    val documents = MutableStateFlow(lyrics("a", first, second, startOnly))
+    val clock = MutableStateFlow(0L)
+    val playing = MutableStateFlow(true)
     val warnings = mutableListOf<String>()
     var refresh: (() -> Unit)? = null
-    fun enable() = SmtcLyrics({ warnings.add(it) }, { media }, { documents }, onMetadata = {
-        check(refresh == null)
-        refresh = it
-        AutoCloseable { refresh = null }
-    })
+    fun enable() = SmtcLyrics(
+        { warnings.add(it) },
+        { media },
+        { documents },
+        { clock },
+        { playing },
+        onMetadata = {
+            check(refresh == null)
+            refresh = it
+            AutoCloseable { refresh = null }
+        }
+    )
     suspend fun expect(title: String, artist: String, albumArtist: String = artist) {
         repeat(12) { yield() }
         executor.submit {}.get(3, TimeUnit.SECONDS)
@@ -93,16 +170,34 @@ internal fun checkSmtcLyrics() = runBlocking(Dispatchers.Main) {
     media.value = song("a")
     expect("歌名", "甲/乙", "群星")
     check(card.updates == 0)
-    active(first)
+    // 0.5s lead-in before first line.
+    clock.value = 500L
     expect("第一句 🎶", "歌名 - 甲/乙")
     refresh!!()
     expect("第一句 🎶", "歌名 - 甲/乙")
     check(card.updates == 1)
-    active(second)
-    expect("下一句", "歌名 - 甲/乙")
-    active(blank)
+    // Post-line 1.5s hold after first line ends at 2000ms.
+    clock.value = 3_499L
+    expect("第一句 🎶", "歌名 - 甲/乙")
+    check(card.updates == 1)
+    // Gap beyond 1.5s falls back to song title.
+    clock.value = 3_500L
     expect("歌名", "甲/乙", "群星")
-    active(first)
+    // Lead into second line 0.5s early.
+    clock.value = 4_500L
+    expect("下一句", "歌名 - 甲/乙")
+    // Pausing immediately restores song title; resuming restores lyric.
+    playing.value = false
+    expect("歌名", "甲/乙", "群星")
+    playing.value = true
+    expect("下一句", "歌名 - 甲/乙")
+    // Start-only line holds for 5s then restores title.
+    clock.value = 14_999L
+    expect("仅首行", "歌名 - 甲/乙")
+    clock.value = 15_000L
+    expect("歌名", "甲/乙", "群星")
+
+    clock.value = 1_500L
     expect("第一句 🎶", "歌名 - 甲/乙")
     // The cover was loaded after the first line and SPW republished its own metadata.
     card.title = "歌名"
@@ -110,9 +205,10 @@ internal fun checkSmtcLyrics() = runBlocking(Dispatchers.Main) {
     card.albumArtist = "丙"
     refresh!!()
     expect("第一句 🎶", "歌名 - 丙")
-    active(null)
+    playing.value = false
     expect("歌名", "丙")
-    active(second)
+    playing.value = true
+    clock.value = 5_500L
     expect("下一句", "歌名 - 丙")
     card.title = "歌名"
     card.artist = ""
@@ -121,7 +217,7 @@ internal fun checkSmtcLyrics() = runBlocking(Dispatchers.Main) {
     expect("歌名", "")
     documents.value = lyrics("b", first)
     expect("歌名", "")
-    active(first)
+    clock.value = 1_000L
     expect("第一句 🎶", "歌名")
     card.title = "歌名"
     card.artist = ""
@@ -130,7 +226,7 @@ internal fun checkSmtcLyrics() = runBlocking(Dispatchers.Main) {
     expect("第一句 🎶", "歌名 - 独唱")
     media.value = item.newInstance("c", "新歌", "丁", "", "", "")
     documents.value = lyrics("c", second)
-    active(second)
+    clock.value = 5_000L
     // Lyrics can arrive before the native card changes to the new song.
     expect("歌名", "", "独唱")
     card.title = "新歌"
@@ -156,5 +252,5 @@ internal fun checkSmtcLyrics() = runBlocking(Dispatchers.Main) {
     card.albumArtist = "丁"
     resumed.close()
     expect("下一首", "丁")
-    println("SMTC lyric mapping, native line changes, metadata refresh, stale lyrics and restoration passed")
+    println("SMTC lyric timeline, pause fallback, metadata refresh, stale lyrics and restoration passed")
 }

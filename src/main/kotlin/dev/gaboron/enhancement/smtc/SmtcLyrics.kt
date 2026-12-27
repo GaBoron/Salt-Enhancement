@@ -4,7 +4,9 @@ package dev.gaboron.enhancement.smtc
 
 import com.sun.jna.WString
 import com.xuncorp.spw.workshop.api.WorkshopApi
+import dev.gaboron.enhancement.player.PlaybackProgress
 import dev.gaboron.enhancement.player.PlayerLyrics
+import dev.gaboron.enhancement.player.TimedLyricLine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,18 +18,110 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
+
+private const val POST_LINE_HOLD_MS = 1_500L
+private const val UNTERMINATED_HOLD_MS = 5_000L
+private const val NEXT_LINE_LEAD_MS = 500L
+
+/**
+ * Resolve the lyric text shown on SMTC at [timeMs]:
+ * - Return null while paused, before timing begins, or when no lyrics exist.
+ * - While a non-blank line is actively playing, show it without pre-emption.
+ *   Lines without an end timestamp (endTime <= startTime) are bounded by the next cue
+ *   or [UNTERMINATED_HOLD_MS], whichever comes first.
+ * - Outside active lines, advance to the next non-blank line up to [NEXT_LINE_LEAD_MS] early.
+ * - Otherwise keep the most recently finished non-blank line for [POST_LINE_HOLD_MS]
+ *   after its end (capped at [UNTERMINATED_HOLD_MS] from start for start-only lines).
+ */
+internal fun resolveSmtcLyric(lines: List<TimedLyricLine>, timeMs: Long, playing: Boolean): String? {
+    if (!playing || timeMs < 0L || lines.isEmpty()) return null
+
+    var activeStart = Long.MIN_VALUE
+    var activeText = ""
+    for (index in lines.indices) {
+        val line = lines[index]
+        if (line.startTime > timeMs) break
+        if (line.text.isEmpty()) continue
+        val endTime = effectiveEndTime(lines, index)
+        if (timeMs < endTime &&
+            (line.startTime > activeStart || (line.startTime == activeStart && activeText.isEmpty()))
+        ) {
+            activeStart = line.startTime
+            activeText = line.text
+        }
+    }
+    if (activeText.isNotEmpty()) return activeText
+
+    val next = lines.firstOrNull { it.startTime > timeMs && it.text.isNotEmpty() }
+    if (next != null && next.startTime - timeMs <= NEXT_LINE_LEAD_MS) {
+        return next.text
+    }
+
+    var holdEnd = Long.MIN_VALUE
+    var holdStart = Long.MIN_VALUE
+    var holdText = ""
+    for (index in lines.indices) {
+        val line = lines[index]
+        if (line.startTime > timeMs) break
+        if (line.text.isEmpty()) continue
+        val limit = holdUntil(lines, index)
+        if (timeMs < limit &&
+            (limit > holdEnd || (limit == holdEnd && line.startTime > holdStart))
+        ) {
+            holdEnd = limit
+            holdStart = line.startTime
+            holdText = line.text
+        }
+    }
+    return holdText.takeIf { it.isNotEmpty() }
+}
+
+private fun nextLaterStart(lines: List<TimedLyricLine>, index: Int): Long? {
+    val start = lines[index].startTime
+    for (i in index + 1 until lines.size) {
+        if (lines[i].startTime > start) return lines[i].startTime
+    }
+    return null
+}
+
+private fun effectiveEndTime(lines: List<TimedLyricLine>, index: Int): Long {
+    val line = lines[index]
+    if (line.endTime > line.startTime) return line.endTime
+    val maxEnd = line.startTime + UNTERMINATED_HOLD_MS
+    val nextStart = nextLaterStart(lines, index)
+    return if (nextStart != null) minOf(nextStart, maxEnd) else maxEnd
+}
+
+private fun holdUntil(lines: List<TimedLyricLine>, index: Int): Long {
+    val line = lines[index]
+    if (line.endTime > line.startTime) return line.endTime + POST_LINE_HOLD_MS
+    val maxHold = line.startTime + UNTERMINATED_HOLD_MS
+    val nextStart = nextLaterStart(lines, index)
+    return if (nextStart != null && nextStart < maxHold) {
+        minOf(nextStart + POST_LINE_HOLD_MS, maxHold)
+    } else {
+        maxHold
+    }
+}
 
 internal class SmtcLyrics(
     private val warn: (String) -> Unit,
     private val mediaItems: () -> StateFlow<*> = PlayerLyrics::media,
     private val documents: () -> StateFlow<*> = PlayerLyrics::content,
+    private val lyricsTime: () -> StateFlow<*> = PlayerLyrics::lyricsTime,
+    private val playing: () -> StateFlow<*> = { PlaybackProgress().playing },
     onMetadata: (() -> Unit) -> AutoCloseable = ::observeMetadata
 ) : AutoCloseable {
     private val log = System.getLogger(javaClass.name)
     private val scope = CoroutineScope(Dispatchers.Main)
     private val display = SmtcDisplay { failure -> scope.launch { failed(failure) } }
     private val refresh = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    private val hook = onMetadata { refresh.tryEmit(Unit) }
+    private val forceRefresh = AtomicBoolean(false)
+    private val hook = onMetadata {
+        forceRefresh.set(true)
+        refresh.tryEmit(Unit)
+    }
 
     init {
         scope.launch {
@@ -35,11 +129,33 @@ internal class SmtcLyrics(
                 val media = mediaItems()
                 media.first { it != null }
                 val content = documents()
-                val line = PlayerLyrics.currentLine()
-                merge(media, content, line, refresh).conflate().collect {
+                val clock = lyricsTime()
+                val isPlaying = playing()
+                var lastItem: Any? = null
+                var lastDocument: Any? = null
+                var lines: List<TimedLyricLine> = emptyList()
+                var lastSong: String? = null
+                var lastText: String? = null
+                var initialized = false
+                merge(media, content, clock, isPlaying, refresh).conflate().collect {
+                    val forced = forceRefresh.getAndSet(false)
                     val item = media.value
-                    val text = item?.let { PlayerLyrics.currentText(it, content.value, line.value) }
-                    display.show(item?.let(PlayerLyrics::title), text)
+                    val document = content.value
+                    if (item !== lastItem || document !== lastDocument) {
+                        lines = item?.let { PlayerLyrics.timedLines(PlayerLyrics.trackId(it), document) }.orEmpty()
+                        lastItem = item
+                        lastDocument = document
+                    }
+                    val song = item?.let(PlayerLyrics::title)
+                    val timeMs = (clock.value as? Long) ?: -1L
+                    val active = isPlaying.value == true
+                    val text = if (item != null) resolveSmtcLyric(lines, timeMs, active) else null
+                    if (forced || !initialized || song != lastSong || text != lastText) {
+                        initialized = true
+                        lastSong = song
+                        lastText = text
+                        display.show(song, text)
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
