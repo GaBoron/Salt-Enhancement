@@ -71,27 +71,30 @@ private fun checkSmtcLyricTimeline() {
         TimedLyricLine(11_000, 14_000, ""),
         TimedLyricLine(17_000, 19_000, "LongGap"),
     )
-    // Intro + 0.5s lead-in.
-    check(resolveSmtcLyric(timed, 1_499, true) == null)
-    check(resolveSmtcLyric(timed, 1_500, true) == "IntroAfter")
-    check(resolveSmtcLyric(timed, 1_500, false) == null)
-    // Seamless: active line is not pre-empted by next line's 0.5s lead-in.
+    // Intro: stays on title until first line starts.
+    check(resolveSmtcLyric(timed, 1_500, true) == null)
+    check(resolveSmtcLyric(timed, 1_999, true) == null)
+    check(resolveSmtcLyric(timed, 2_000, true) == "IntroAfter")
+    check(resolveSmtcLyric(timed, 2_000, false) == null)
+    // Seamless transition.
     check(resolveSmtcLyric(timed, 3_600, true) == "IntroAfter")
     check(resolveSmtcLyric(timed, 3_999, true) == "IntroAfter")
     check(resolveSmtcLyric(timed, 4_000, true) == "Seamless")
-    // Short gap (0.3s): once finished, immediately lead into next line.
+    // Short gap (0.3s): hold previous until next line actually starts.
     check(resolveSmtcLyric(timed, 5_999, true) == "Seamless")
-    check(resolveSmtcLyric(timed, 6_000, true) == "ShortGap")
-    // Medium gap (1.5s): hold previous until 0.5s before next, never flashing song title.
+    check(resolveSmtcLyric(timed, 6_000, true) == "Seamless")
+    check(resolveSmtcLyric(timed, 6_299, true) == "Seamless")
+    check(resolveSmtcLyric(timed, 6_300, true) == "ShortGap")
+    // Medium gap (1.5s): hold previous for the full 1.5s until next line starts.
     check(resolveSmtcLyric(timed, 8_000, true) == "ShortGap")
-    check(resolveSmtcLyric(timed, 8_999, true) == "ShortGap")
-    check(resolveSmtcLyric(timed, 9_000, true) == "MediumGap")
-    // Long gap (6.0s, with blank cue): hold 1.5s, fall back to title, lead in 0.5s early.
+    check(resolveSmtcLyric(timed, 9_499, true) == "ShortGap")
+    check(resolveSmtcLyric(timed, 9_500, true) == "MediumGap")
+    // Long gap (6.0s, with blank cue): hold 1.5s, fall back to title until next line starts.
     check(resolveSmtcLyric(timed, 11_000, true) == "MediumGap")
     check(resolveSmtcLyric(timed, 12_499, true) == "MediumGap")
     check(resolveSmtcLyric(timed, 12_500, true) == null)
-    check(resolveSmtcLyric(timed, 16_499, true) == null)
-    check(resolveSmtcLyric(timed, 16_500, true) == "LongGap")
+    check(resolveSmtcLyric(timed, 16_999, true) == null)
+    check(resolveSmtcLyric(timed, 17_000, true) == "LongGap")
     // Outro: hold 1.5s after last line ends, then fall back to title.
     check(resolveSmtcLyric(timed, 19_000, true) == "LongGap")
     check(resolveSmtcLyric(timed, 20_499, true) == "LongGap")
@@ -104,15 +107,17 @@ private fun checkSmtcLyricTimeline() {
         TimedLyricLine(14_000, 14_000, ""),
         TimedLyricLine(22_000, 22_000, "Last"),
     )
-    check(resolveSmtcLyric(startOnly, 500, true) == "First")
+    check(resolveSmtcLyric(startOnly, 999, true) == null)
+    check(resolveSmtcLyric(startOnly, 1_000, true) == "First")
     check(resolveSmtcLyric(startOnly, 5_999, true) == "First")
     check(resolveSmtcLyric(startOnly, 6_000, true) == null)
-    check(resolveSmtcLyric(startOnly, 11_499, true) == null)
-    check(resolveSmtcLyric(startOnly, 11_500, true) == "Second")
+    check(resolveSmtcLyric(startOnly, 11_999, true) == null)
+    check(resolveSmtcLyric(startOnly, 12_000, true) == "Second")
     check(resolveSmtcLyric(startOnly, 13_999, true) == "Second")
     check(resolveSmtcLyric(startOnly, 15_499, true) == "Second")
     check(resolveSmtcLyric(startOnly, 15_500, true) == null)
-    check(resolveSmtcLyric(startOnly, 21_500, true) == "Last")
+    check(resolveSmtcLyric(startOnly, 21_999, true) == null)
+    check(resolveSmtcLyric(startOnly, 22_000, true) == "Last")
     check(resolveSmtcLyric(startOnly, 26_999, true) == "Last")
     check(resolveSmtcLyric(startOnly, 27_000, true) == null)
 
@@ -170,8 +175,12 @@ internal fun checkSmtcLyrics() = runBlocking(Dispatchers.Main) {
     media.value = song("a")
     expect("歌名", "甲/乙", "群星")
     check(card.updates == 0)
-    // 0.5s lead-in before first line.
-    clock.value = 500L
+    // Before first line starts, stay on song title.
+    clock.value = 999L
+    expect("歌名", "甲/乙", "群星")
+    check(card.updates == 0)
+    // First line starts on time.
+    clock.value = 1_000L
     expect("第一句 🎶", "歌名 - 甲/乙")
     refresh!!()
     expect("第一句 🎶", "歌名 - 甲/乙")
@@ -180,11 +189,12 @@ internal fun checkSmtcLyrics() = runBlocking(Dispatchers.Main) {
     clock.value = 3_499L
     expect("第一句 🎶", "歌名 - 甲/乙")
     check(card.updates == 1)
-    // Gap beyond 1.5s falls back to song title.
+    // Gap beyond 1.5s falls back to song title until second line starts.
     clock.value = 3_500L
     expect("歌名", "甲/乙", "群星")
-    // Lead into second line 0.5s early.
-    clock.value = 4_500L
+    clock.value = 4_999L
+    expect("歌名", "甲/乙", "群星")
+    clock.value = 5_000L
     expect("下一句", "歌名 - 甲/乙")
     // Pausing immediately restores song title; resuming restores lyric.
     playing.value = false

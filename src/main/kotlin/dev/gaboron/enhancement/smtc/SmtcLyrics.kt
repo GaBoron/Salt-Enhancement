@@ -22,15 +22,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 private const val POST_LINE_HOLD_MS = 1_500L
 private const val UNTERMINATED_HOLD_MS = 5_000L
-private const val NEXT_LINE_LEAD_MS = 500L
 
 /**
  * Resolve the lyric text shown on SMTC at [timeMs]:
  * - Return null while paused, before timing begins, or when no lyrics exist.
- * - While a non-blank line is actively playing, show it without pre-emption.
+ * - While a non-blank line is actively playing, show it.
  *   Lines without an end timestamp (endTime <= startTime) are bounded by the next cue
  *   or [UNTERMINATED_HOLD_MS], whichever comes first.
- * - Outside active lines, advance to the next non-blank line up to [NEXT_LINE_LEAD_MS] early.
  * - Otherwise keep the most recently finished non-blank line for [POST_LINE_HOLD_MS]
  *   after its end (capped at [UNTERMINATED_HOLD_MS] from start for start-only lines).
  */
@@ -52,11 +50,6 @@ internal fun resolveSmtcLyric(lines: List<TimedLyricLine>, timeMs: Long, playing
         }
     }
     if (activeText.isNotEmpty()) return activeText
-
-    val next = lines.firstOrNull { it.startTime > timeMs && it.text.isNotEmpty() }
-    if (next != null && next.startTime - timeMs <= NEXT_LINE_LEAD_MS) {
-        return next.text
-    }
 
     var holdEnd = Long.MIN_VALUE
     var holdStart = Long.MIN_VALUE
