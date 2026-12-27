@@ -38,6 +38,8 @@ internal class PlaybackPositionMemory(
     @Volatile private var closed = false
     private var currentItem: Any? = null
     private var trackId = ""
+    private var pendingItem: Any? = null
+    private var lastLookup = started
 
     private val observer = CoroutineScope(Dispatchers.IO).launch {
         try {
@@ -61,11 +63,10 @@ internal class PlaybackPositionMemory(
             return
         }
         val item = progress.media.value ?: return
-        val changed = item !== currentItem
-        val id = if (changed) resolveTrack(item) else trackId
+        val id = resolveIfNeeded(item) ?: return
         synchronized(this) {
             if (closed || item !== progress.media.value || progress.remote.value != null) return
-            if (changed) {
+            if (item !== currentItem) {
                 currentItem = item
                 trackId = id
                 awaitingSeek = false
@@ -77,14 +78,45 @@ internal class PlaybackPositionMemory(
 
     // Workshop queries the library synchronously. Resolve outside the shutdown lock and
     // give a newly loaded library time to provide the ID even if playback stays paused.
-    private suspend fun resolveTrack(item: Any): String {
-        repeat(5) { attempt ->
-            if (attempt > 0) delay(250L * attempt)
-            if (closed || item !== progress.media.value || progress.remote.value != null) return ""
-            val id = playback.getCurrentMediaItem()?.id
-            if (!id.isNullOrBlank()) return id
+    private suspend fun resolveIfNeeded(item: Any): String? {
+        if (item === currentItem) return trackId
+        val waitForRestore = synchronized(this) {
+            awaitingSeek = false
+            restore
         }
-        return ""
+        val id = if (item === pendingItem) {
+            val remaining = RETRY_COOLDOWN - lastLookup.elapsedNow()
+            if (remaining.isPositive()) delay(remaining)
+            lookupTrack(item)
+        } else {
+            resolveTrack(item, waitForRestore)
+        }
+        if (id != null) {
+            pendingItem = null
+            return id
+        }
+        if (!closed && item === progress.media.value && progress.remote.value == null) {
+            pendingItem = item
+            lastLookup = TimeSource.Monotonic.markNow()
+        }
+        return null
+    }
+
+    private suspend fun resolveTrack(item: Any, waitForRestore: Boolean): String? {
+        var attempt = 0
+        while (true) {
+            if (attempt > 0) delay(minOf(250L * attempt, 1000L))
+            lookupTrack(item)?.let { return it }
+            if (closed || item !== progress.media.value || progress.remote.value != null) return null
+            attempt++
+            val keepWaiting = waitForRestore && started.elapsedNow() < RESTORE_WINDOW
+            if (attempt >= INITIAL_RESOLVE_ATTEMPTS && !keepWaiting) return null
+        }
+    }
+
+    private fun lookupTrack(item: Any): String? {
+        if (closed || item !== progress.media.value || progress.remote.value != null) return null
+        return playback.getCurrentMediaItem()?.id?.takeIf { it.isNotBlank() }
     }
 
     private fun record() {
@@ -104,7 +136,7 @@ internal class PlaybackPositionMemory(
         if (restore) {
             restore = false
             // Respect an existing seek and never jump on a later manual selection.
-            if (position == 0L && saved.position < duration && started.elapsedNow() < 30.seconds) {
+            if (position == 0L && saved.position < duration && started.elapsedNow() < RESTORE_WINDOW) {
                 playback.seekTo(saved.position)
                 awaitingSeek = true
                 save(markSession = true)
@@ -151,7 +183,7 @@ internal class PlaybackPositionMemory(
         observer.cancel()
         if (clear) {
             latest = Bookmark.EMPTY
-        } else if (!restore && currentItem != null && currentItem === progress.media.value && progress.remote.value == null) {
+        } else if (!restore && trackId.isNotBlank() && currentItem === progress.media.value && progress.remote.value == null) {
             // Capture a last seek even when its notification is queued. If SPW has already
             // released the audio engine, keep the last valid sample instead.
             record()
@@ -167,5 +199,8 @@ internal class PlaybackPositionMemory(
 
     private companion object {
         val SAVE_INTERVAL = 5.seconds
+        val RESTORE_WINDOW = 30.seconds
+        val RETRY_COOLDOWN = 1.seconds
+        const val INITIAL_RESOLVE_ATTEMPTS = 5
     }
 }

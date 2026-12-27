@@ -106,6 +106,41 @@ fun main() = runBlocking {
     host.writable = true
     plugin.stop()
     check(host.position == 5000L) { "Failed saves must be retried on shutdown" }
+
+    // A library that finishes loading after 2.5s must neither clear the saved bookmark nor give up on the track.
+    host.newProcess(mapOf("track_id" to "a", "position_ms" to 42_123L))
+    host.libraryReady = false
+    host.waitingForLibrary = false
+    track("a")
+    plugin.start()
+    waitFor { host.waitingForLibrary }
+    delay(2800)
+    check(host.saved["track_id"] == "a" && host.position == 42_123L && host.seeks.size == 1) {
+        "Delayed library load must not clear the saved bookmark"
+    }
+    host.libraryReady = true
+    waitFor { host.seeks.size == 2 }
+    check(host.seeks.last() == 42_123L) { "Paused startup track must restore once the library becomes ready" }
+
+    // After initial retries fail mid-session, keep the prior bookmark and retry on the same track once ready.
+    host.libraryReady = false
+    track("c", 12_000)
+    delay(2800)
+    check(host.saved["track_id"] == "a" && host.position == 42_123L) {
+        "Unresolved track ID must not overwrite the existing bookmark"
+    }
+    host.libraryReady = true
+    player.progress(14_000, 90_000)
+    waitFor { host.saved["track_id"] == "c" && host.position == 14_000L }
+
+    // Shutting down while the current track ID is unresolved must preserve the previous bookmark.
+    host.libraryReady = false
+    track("d", 8_000)
+    delay(300)
+    plugin.stop()
+    check(host.saved["track_id"] == "c" && host.position == 14_000L) {
+        "Shutdown during unresolved track lookup must keep the previous bookmark"
+    }
     println("Checked SPW position saves, delayed startup, single seek, track changes, completion and lifecycle")
 }
 
