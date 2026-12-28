@@ -73,7 +73,7 @@ internal class BassDecoder(private val resources: Path) {
 
     private val errorCode by lazy { bass.function("BASS_ErrorGetCode", JAVA_INT) }
 
-    fun measure(file: File): Loudness? = Arena.ofConfined().use { arena ->
+    fun measure(file: File, preview: (Loudness) -> Unit = {}): Loudness? = Arena.ofConfined().use { arena ->
         val name = arena.allocateFrom(file.path, StandardCharsets.UTF_16LE)
         val flags = DECODE or FLOAT or UNICODE
         var stream = open.invoke(0, name, 0L, 0L, flags) as Int
@@ -89,6 +89,8 @@ internal class BassDecoder(private val resources: Path) {
             if (rate !in 8000..384000 || channels !in 1..2) return null
             val meter = LoudnessMeter(rate, channels)
             val buffer = arena.allocate(65536, 8)
+            // Decode ahead, not in real time. Keep the FIR history intact for the final pass.
+            var previewSamples = rate * channels * 6
             val error = errorCode
             while (!Thread.currentThread().isInterrupted) {
                 val bytes = read.invoke(stream, buffer, 65536) as Int
@@ -96,6 +98,10 @@ internal class BassDecoder(private val resources: Path) {
                 if (bytes <= 0 || bytes % (channels * 4) != 0) return null
                 for (i in 0 until bytes / 4) {
                     meter.add(i % channels, buffer.getAtIndex(JAVA_FLOAT, i.toLong()).toDouble())
+                }
+                if (previewSamples > 0) {
+                    previewSamples -= bytes / 4
+                    if (previewSamples <= 0) meter.snapshot()?.let(preview)
                 }
             }
             null

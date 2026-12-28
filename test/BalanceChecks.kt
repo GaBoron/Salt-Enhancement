@@ -42,7 +42,7 @@ internal fun checkBalance(file: File) {
     val restored = CountDownLatch(1)
     val submissions = LinkedBlockingQueue<Pair<Source, Float>>()
     val scans = AtomicInteger()
-    BalanceSession(current::get, { track, db -> submissions.offer(track to db) }, restored::countDown) {
+    BalanceSession(current::get, { track, db -> submissions.offer(track to db) }, restored::countDown) { _, _ ->
         if (scans.incrementAndGet() == 1) {
             started.countDown()
             try {
@@ -71,4 +71,67 @@ internal fun checkBalance(file: File) {
     }
     check(restored.await(5, SECONDS))
     println("Checked gating, true peaks, levels, cancellation, cache and restoration")
+}
+
+internal fun checkBalanceOrder(loader: ClassLoader) {
+    val hooks = io.github.gaboron.spwhooks.SpwHooks(loader)
+    val layout = hooks.resolve(io.github.gaboron.spwhooks.SpwHooks.QUEUE)
+    val order = BalanceOrder(hooks)
+    val media = hooks.resolve(io.github.gaboron.spwhooks.SpwHooks.MEDIA_PATH).declaringClass.constructors.single()
+    val entries = listOf("A", "B", "C").mapIndexed { index, path ->
+        val song = media.newInstance(path, path, "", "", "", path)
+        layout.entry().constructors.single().newInstance(index, song)
+    }
+    val shuffled = listOf(entries[1], entries[0], entries[2])
+    fun snapshot(name: String, index: Int = 0): Any {
+        val mode = layout.mode().returnType.enumConstants.single { (it as Enum<*>).name == name }
+        return layout.state().constructors.single().newInstance(mode, entries, index, shuffled, 1, true)
+    }
+    check(order.next(snapshot("CircleEnd"), "A") == "B")
+    check(order.next(snapshot("Random"), "A") == "C")
+    check(order.next(snapshot("Circle", 2), "C") == "A")
+    check(order.next(snapshot("CircleEnd", 2), "C") == null)
+    check(order.next(snapshot("RepeatOne"), "A") == null)
+    check(order.next(snapshot("Random"), "B") == null)
+}
+
+internal fun checkPrefetch(file: File, nextFile: File) {
+    val first = Source(Any(), Any(), file.path)
+    val second = first.copy(media = Any(), filename = nextFile.path)
+    val current = AtomicReference(first)
+    val submissions = LinkedBlockingQueue<Pair<Source, Float>>()
+    val warm = CountDownLatch(1)
+    val finish = CountDownLatch(1)
+    val scans = AtomicInteger()
+    BalanceSession(current::get, { track, db -> submissions.offer(track to db) }, {},
+        { if (it == file.path) nextFile.path else null }
+    ) { input, preview ->
+        scans.incrementAndGet()
+        if (input == file) {
+            preview(Loudness(-10.0, -1.0))
+            Loudness(-11.0, -1.0)
+        } else {
+            preview(Loudness(-8.0, -1.0))
+            warm.countDown()
+            check(finish.await(5, SECONDS))
+            Loudness(-9.0, -1.0)
+        }
+    }.use { session ->
+        session.refresh(BalanceLevel.Medium)
+        check(submissions.poll(5, SECONDS) == first to -4f)
+        check(submissions.poll(5, SECONDS) == first to -3f)
+        check(warm.await(5, SECONDS))
+        EventQueue.invokeAndWait {}
+        check(submissions.isEmpty())
+        current.set(second)
+        session.refresh()
+        check(submissions.poll(5, SECONDS) == second to -6f)
+        finish.countDown()
+        check(submissions.poll(5, SECONDS) == second to -5f)
+        val start = System.nanoTime()
+        session.refresh()
+        check(submissions.poll(5, SECONDS) == second to -5f)
+        println("Cached submission: " + (System.nanoTime() - start) / 1_000_000.0 + " ms")
+        check(scans.get() == 2)
+    }
 }

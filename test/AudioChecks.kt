@@ -12,6 +12,7 @@ import java.nio.file.Path
 fun main() {
     val host = AudioBindings(WorkshopApi::class.java.classLoader)
     val balance = io.github.gaboron.spwhooks.audio.ReplayGainBindings(WorkshopApi::class.java.classLoader)
+    checkBalanceOrder(WorkshopApi::class.java.classLoader)
     WorkshopUi.checkMethods(host.extensions, host.tag, host.stream, balance.applied)
     println("Workshop resolved and transformed the audio hooks")
     val standard = listOf("mp3", "cda", "wma")
@@ -56,6 +57,17 @@ private fun checkSamples(root: File, host: AudioBindings, decoder: BassDecoder) 
     check(kotlin.math.abs(loudness.integrated + 21.8) < 0.15)
     check(kotlin.math.abs(loudness.truePeak + 18.1) < 0.2)
     checkBalance(wave)
+    val longTrack = sample("long.mp3", "-af", "aloop=loop=89:size=88200,volume=4", "-ac", "2")
+    val start = System.nanoTime()
+    var previewMs = -1L
+    val measured = checkNotNull(decoder.measure(longTrack) {
+        previewMs = (System.nanoTime() - start) / 1_000_000
+        check(it.gain(BalanceLevel.Medium) < 0)
+    })
+    val elapsed = (System.nanoTime() - start) / 1_000_000
+    check(previewMs in 0..elapsed && measured.gain(BalanceLevel.Medium) < 0)
+    println("180s stereo MP3: preview=$previewMs ms, complete=$elapsed ms")
+    checkPrefetch(wave, longTrack)
     val info = checkNotNull(decoder.probe(wave, false))
     check(info.bits == 24 && info.sampleRate == 44100 && info.durationMs == 2000L)
     val tag = host.track(wave, info, null)

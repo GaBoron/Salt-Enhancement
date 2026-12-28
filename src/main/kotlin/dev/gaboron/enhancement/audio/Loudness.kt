@@ -41,10 +41,15 @@ internal class LoudnessMeter(rate: Int, channels: Int) {
     }
 
     fun finish(): Loudness? {
+        filters.forEach { it.flushPeak() }
+        return snapshot()
+    }
+
+    fun snapshot(): Loudness? {
         if (blocks.isEmpty()) return null
         val relativeGate = blocks.average() / 10.0
         val power = blocks.filter { it > relativeGate }.average()
-        val peak = filters.maxOf { it.finishPeak() }
+        val peak = filters.maxOf { it.peak }
         return Loudness(-0.691 + 10 * log10(power), 20 * log10(peak))
     }
 
@@ -58,16 +63,16 @@ private class Channel(rate: Int) {
     private val highPass = Biquad(rate, 38.13547087602444, 0.5003270373238773)
     private val history = DoubleArray(24)
     private var cursor = 0
-    private var peak = 0.0
+    var peak = 0.0
+        private set
 
     fun process(x: Double): Double {
         interpolate(x)
         return highPass.filter(shelf.filter(x))
     }
 
-    fun finishPeak(): Double {
+    fun flushPeak() {
         repeat(11) { interpolate(0.0) }
-        return peak
     }
 
     private fun interpolate(x: Double) {
