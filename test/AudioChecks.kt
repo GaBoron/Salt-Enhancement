@@ -11,7 +11,8 @@ import java.nio.file.Path
 
 fun main() {
     val host = AudioBindings(WorkshopApi::class.java.classLoader)
-    WorkshopUi.checkMethods(host.extensions, host.tag, host.stream)
+    val balance = io.github.gaboron.spwhooks.audio.ReplayGainBindings(WorkshopApi::class.java.classLoader)
+    WorkshopUi.checkMethods(host.extensions, host.tag, host.stream, balance.applied)
     println("Workshop resolved and transformed the audio hooks")
     val standard = listOf("mp3", "cda", "wma")
     check(AudioFormats(false, false).extend(standard) === standard)
@@ -50,6 +51,11 @@ private fun checkSamples(root: File, host: AudioBindings, decoder: BassDecoder) 
     }
 
     val wave = sample("音频 24.WAVE", "-c:a", "pcm_s24le", "-f", "wav")
+    val loudness = checkNotNull(decoder.measure(wave))
+    println("Measured 440 Hz mono: $loudness")
+    check(kotlin.math.abs(loudness.integrated + 21.8) < 0.15)
+    check(kotlin.math.abs(loudness.truePeak + 18.1) < 0.2)
+    checkBalance(wave)
     val info = checkNotNull(decoder.probe(wave, false))
     check(info.bits == 24 && info.sampleRate == 44100 && info.durationMs == 2000L)
     val tag = host.track(wave, info, null)

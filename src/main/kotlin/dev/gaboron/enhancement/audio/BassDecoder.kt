@@ -71,6 +71,39 @@ internal class BassDecoder(private val resources: Path) {
         }
     }
 
+    private val errorCode by lazy { bass.function("BASS_ErrorGetCode", JAVA_INT) }
+
+    fun measure(file: File): Loudness? = Arena.ofConfined().use { arena ->
+        val name = arena.allocateFrom(file.path, StandardCharsets.UTF_16LE)
+        val flags = DECODE or FLOAT or UNICODE
+        var stream = open.invoke(0, name, 0L, 0L, flags) as Int
+        if (stream == 0 && file.extension.lowercase() in setOf("m4a", "alac", "mp4")) {
+            stream = openAlac(file.path, 0, 0, flags)
+        }
+        if (stream == 0) return null
+        try {
+            val info = arena.allocate(40, 8)
+            if (getInfo.invoke(stream, info) as Int == 0) return null
+            val rate = info.get(JAVA_INT, 0)
+            val channels = info.get(JAVA_INT, 4)
+            if (rate !in 8000..384000 || channels !in 1..2) return null
+            val meter = LoudnessMeter(rate, channels)
+            val buffer = arena.allocate(65536, 8)
+            val error = errorCode
+            while (!Thread.currentThread().isInterrupted) {
+                val bytes = read.invoke(stream, buffer, 65536) as Int
+                if (bytes == -1 && error.invoke() as Int == 45) return meter.finish() // BASS_ERROR_ENDED
+                if (bytes <= 0 || bytes % (channels * 4) != 0) return null
+                for (i in 0 until bytes / 4) {
+                    meter.add(i % channels, buffer.getAtIndex(JAVA_FLOAT, i.toLong()).toDouble())
+                }
+            }
+            null
+        } finally {
+            free.invoke(stream)
+        }
+    }
+
     private fun SymbolLookup.streamFunction(name: String) =
         function(name, JAVA_INT, JAVA_INT, ADDRESS, JAVA_LONG, JAVA_LONG, JAVA_INT)
 

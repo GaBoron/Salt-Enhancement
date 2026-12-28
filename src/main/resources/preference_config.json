@@ -67,6 +67,15 @@
           "default_value": false
         },
         {
+          "type": "list",
+          "key": "automatic_balance",
+          "title": "自动测量平衡增益",
+          "summary": "仅在椒盐开启音量平衡时生效。后台测量本地歌曲，强、中、弱依次降低目标响度。峰值余量不足时限制增益。需要 Hook 权限。",
+          "entries": ["关", "强", "中", "弱"],
+          "entry_values": ["off", "strong", "medium", "weak"],
+          "default_value": "off"
+        },
+        {
           "type": "switch",
           "key": "remember_device_volume",
           "title": "记住各输出设备的音量",

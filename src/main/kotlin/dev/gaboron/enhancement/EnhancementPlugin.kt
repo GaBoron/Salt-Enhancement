@@ -11,6 +11,8 @@ import com.xuncorp.spw.workshop.api.config.ConfigHelper
 import com.xuncorp.spw.workshop.api.config.ConfigManager
 import dev.gaboron.enhancement.audio.AudioFormats
 import dev.gaboron.enhancement.audio.AudioImport
+import dev.gaboron.enhancement.audio.AutomaticBalance
+import dev.gaboron.enhancement.audio.BalanceLevel
 import dev.gaboron.enhancement.cli.CliControl
 import dev.gaboron.enhancement.cli.CliSetup
 import dev.gaboron.enhancement.library.AlphabetIndex
@@ -38,6 +40,7 @@ import java.util.function.Consumer
 
 class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     private var settings: ConfigManager? = null
+    private var balance: AutomaticBalance? = null
     private var audio: AudioImport? = null
     private var positionMemory: PlaybackPositionMemory? = null
     private var volumeMemory: DeviceVolumeMemory? = null
@@ -106,10 +109,12 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         val showSmtcLyrics = config.get("smtc_lyrics", false)
         val awake = config.get("player_keep_awake", false)
         val checkUpdates = pluginContext.spwChannel == Channel.MS && config.get("check_plugin_updates", false)
-        val needsHook = showAlphabetIndex || compact || lineIcons || rightGap || showBarProgress || shuffle || smooth || seekLyrics || showBarLyrics ||
-            textMode != PlayerBarTextMode.Native || showDevices || copyFormats || showSmtcLyrics ||
+        val level = BalanceLevel.parse(config.get("automatic_balance", "off"))
+        val needsHook = level != null || showAlphabetIndex || compact || lineIcons || rightGap || showBarProgress ||
+            shuffle || smooth || seekLyrics || showBarLyrics || textMode != PlayerBarTextMode.Native || showDevices || copyFormats || showSmtcLyrics ||
             awake || checkUpdates || formats.extensions.isNotEmpty()
         val canHook = !needsHook || WorkshopApi.manager.isPermissionGranted(PluginPermission.CLASS_TRANSFORM)
+        configureBalance(if (canHook) level else null)
         configureSmtcLyrics(showSmtcLyrics && canHook)
         configurePluginUpdates(checkUpdates && canHook)
         if (canHook) configureAudio(formats) else removeAudio()
@@ -209,6 +214,22 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             reportUnavailable("输出设备音量记忆", failure)
         } catch (failure: LinkageError) {
             reportUnavailable("输出设备音量记忆", failure)
+        }
+    }
+
+    private fun configureBalance(level: BalanceLevel?) {
+        if (level == null) {
+            balance?.close()
+            balance = null
+            return
+        }
+        try {
+            val current = balance ?: AutomaticBalance().also { balance = it }
+            current.configure(level)
+        } catch (failure: Exception) {
+            reportUnavailable("自动测量平衡增益", failure)
+        } catch (failure: LinkageError) {
+            reportUnavailable("自动测量平衡增益", failure)
         }
     }
 
@@ -456,6 +477,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             startup.stop(updating)
             openWith.stop(updating)
             smtc.stop(updating)
+            configureBalance(null)
             removeAudio()
             removeAlphabetIndex()
             removePlayerBar()
