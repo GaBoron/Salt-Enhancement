@@ -64,11 +64,7 @@ fun resolveSpwHookHelper(): File {
     }
 
     val cacheRoot = gradle.gradleUserHomeDir.resolve("caches/spw-hook-helper")
-    // Pin unreleased bindings without reusing or replacing a published tag's cache.
-    val commit = providers.gradleProperty("spwHookHelperCommit").orNull
-    require(commit == null || commit.matches(Regex("[0-9a-f]{40}")))
-    val ref = commit ?: "refs/tags/v$version"
-    val cachedDir = cacheRoot.resolve(commit ?: version)
+    val cachedDir = cacheRoot.resolve(version)
     val readyMarker = cachedDir.resolve(".spw-helper-ready")
     if (readyMarker.isFile && cachedDir.resolve("settings.gradle.kts").isFile) {
         return cachedDir
@@ -78,11 +74,11 @@ fun resolveSpwHookHelper(): File {
     }
 
     cacheRoot.mkdirs()
-    val url = "https://github.com/GaBoron/SPW-Hook-Helper/archive/$ref.zip"
+    val url = "https://github.com/GaBoron/SPW-Hook-Helper/archive/refs/tags/v$version.zip"
     val zipFile = File.createTempFile("spw-hook-helper-$version-", ".zip", cacheRoot)
     val stagingDir = cacheRoot.resolve(".staging-$version-${ProcessHandle.current().pid()}-${System.nanoTime()}")
     try {
-        logger.lifecycle("Downloading SPW Hook Helper {} from {}", ref, url)
+        logger.lifecycle("Downloading SPW Hook Helper v{} from {}", version, url)
         val client = HttpClient.newBuilder()
             .followRedirects(HttpClient.Redirect.NORMAL)
             .connectTimeout(Duration.ofSeconds(30))
