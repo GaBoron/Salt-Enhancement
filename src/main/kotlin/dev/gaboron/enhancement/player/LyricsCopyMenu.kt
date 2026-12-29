@@ -25,15 +25,11 @@ internal class LyricsCopyMenu(
     @Volatile private var closed = false
 
     fun install(registrar: HookRegistrar) {
-        val submenu = lyricsSubmenu()
-        val method = submenu.method
+        val method = lyricsSubmenu()
         hook = registrar.hookMethod(method.declaringClass.name, method.name, method.parameterTypes.map { it.name }, 50) {
             after { call ->
                 if (closed || call.throwable != null || call.isOriginalSkipped) return@after
-                appendFormats(
-                    call.args[submenu.scopeIndex] as PopupMenuScope,
-                    call.args[submenu.copyEnabledIndex] as Boolean
-                )
+                appendFormats(call.args[5] as PopupMenuScope, call.args[2] as Boolean)
             }
         }
     }
@@ -76,4 +72,4 @@ internal class LyricsCopyMenu(
     }
 }
 
-internal fun lyricsSubmenu() = io.github.gaboron.spwhooks.compose.LyricsSubmenu.resolve()
+internal fun lyricsSubmenu() = io.github.gaboron.spwhooks.compose.lyricsSubmenu()

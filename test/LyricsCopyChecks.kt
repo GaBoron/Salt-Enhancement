@@ -21,8 +21,7 @@ import javax.xml.parsers.DocumentBuilderFactory
 private class Action(val text: @Composable () -> Unit, val click: () -> Unit, val enabled: Boolean)
 
 fun main() {
-    val submenu = lyricsSubmenu()
-    val method = submenu.method
+    val method = lyricsSubmenu()
     WorkshopUi.checkMethods(method)
     check(method.trySetAccessible())
     val clipboard = Clipboard("test")
@@ -35,15 +34,10 @@ fun main() {
     var lyrics = sample
     val menu = LyricsCopyMenu({ warnings.add(it) }, { lyrics }, { clipboard })
     var nativeCalls = 0
-    val original: () -> Unit = { nativeCalls++ }
     val onAction: (Any?) -> Unit = { nativeCalls++ }
     fun actions(enabled: Boolean): List<Action> {
         val content: PopupMenuScope.() -> Unit = {
-            if (method.parameterCount == 3) {
-                method.invoke(null, original, enabled, this)
-            } else {
-                method.invoke(null, enabled, enabled, enabled, null, onAction, this)
-            }
+            method.invoke(null, enabled, enabled, enabled, null, onAction, this)
             menu.appendFormats(this, enabled)
         }
         val builder = Class.forName("com.moriafly.salt.ui.popup.PopupMenuScopeKt")
