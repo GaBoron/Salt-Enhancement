@@ -6,7 +6,7 @@
 
 <p align="center">Salt Enhancement 是 Salt Player for Windows（SPW）的增强插件。</p>
 
-<p align="center"><a href="https://github.com/GaBoron/Salt-Enhancement/releases/tag/v0.2.0"><img src="docs/badges/release.svg" alt="v0.2.0"></a> <a href="#安装与权限"><img src="docs/badges/spw-121.svg" alt="SPW 1.21.0"></a> <a href="#功能索引"><img src="docs/badges/features.svg" alt="功能索引"></a> <a href="docs/cli.md"><img src="docs/badges/cli.svg" alt="命令行"></a> <a href="CONTRIBUTING.md"><img src="docs/badges/contributing.svg" alt="贡献指南"></a> <a href="THIRD_PARTY_NOTICES.md"><img src="docs/badges/notices.svg" alt="第三方声明"></a> <a href="LICENSE"><img src="docs/badges/mit.svg" alt="MIT"></a></p>
+<p align="center"><a href="https://github.com/GaBoron/Salt-Enhancement/releases/tag/v0.3.0"><img src="docs/badges/release.svg" alt="v0.3.0"></a> <a href="#安装与权限"><img src="docs/badges/spw-121.svg" alt="SPW 1.21.0"></a> <a href="#功能索引"><img src="docs/badges/features.svg" alt="功能索引"></a> <a href="docs/cli.md"><img src="docs/badges/cli.svg" alt="命令行"></a> <a href="CONTRIBUTING.md"><img src="docs/badges/contributing.svg" alt="贡献指南"></a> <a href="THIRD_PARTY_NOTICES.md"><img src="docs/badges/notices.svg" alt="第三方声明"></a> <a href="LICENSE"><img src="docs/badges/mit.svg" alt="MIT"></a></p>
 
 ## 安装与权限
 
