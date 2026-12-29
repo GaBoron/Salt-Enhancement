@@ -9,12 +9,17 @@ import dev.gaboron.enhancement.EnhancementPlugin
 import dev.gaboron.enhancement.player.LocalPlayer
 import dev.gaboron.enhancement.ui.TestPluginSettings
 import dev.gaboron.enhancement.ui.TestUiRegistrar
+import io.github.gaboron.spwhooks.SpwHooks
+import io.github.gaboron.spwhooks.playback.QueueInsertion
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.awt.EventQueue
+import java.lang.classfile.ClassFile
+import java.lang.classfile.MethodModel
+import java.lang.invoke.MethodType
 import java.lang.reflect.Proxy
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
@@ -145,37 +150,57 @@ private fun checkArguments() {
     }
 }
 
-// Bind the real host types, then redirect queue mutations to an isolated controller.
+// Keep SPW's media and position types, but never invoke the live playback controller.
 private fun checkQueue(host: CliHost) = runBlocking {
-    QueueCommands()
-    val controller = Class.forName("com.xuncorp.voxzen.service.PlaybackController", false, WorkshopApi::class.java.classLoader)
-    val positions = controller.methods.single { it.name == "addToPlayNext" }.parameterTypes[0].enumConstants
-    check(positions.map { (it as Enum<*>).name }.containsAll(listOf("AfterCurrent", "AtQueueEnd")))
-    val loader = object : ClassLoader(WorkshopApi::class.java.classLoader) {
-        override fun loadClass(name: String) = when (name) {
-            "com.xuncorp.voxzen.service.PlaybackController" -> QueueStub::class.java
-            "com.xuncorp.pisces.PiscesMediaItem" -> Song::class.java
-            else -> super.loadClass(name)
+    val parent = WorkshopApi::class.java.classLoader
+    val bindings = object : QueueInsertion(parent) {
+        val signatures = listOf(play, add).associate { method ->
+            val type = MethodType.methodType(method.returnType, method.parameterTypes.toList())
+            method.name to type.describeConstable().orElseThrow()
         }
     }
+    val loader = object : ClassLoader(parent) {
+        private val stub by lazy {
+            val parser = ClassFile.of()
+            val bytes = QueueStub::class.java.getResourceAsStream("QueueStub.class")!!.use { it.readBytes() }
+            // Narrow the stub's erased parameters to the exact signatures validated by Helper.
+            val code = parser.transformClass(parser.parse(bytes)) { builder, element ->
+                val name = (element as? MethodModel)?.methodName()?.stringValue()
+                val signature = bindings.signatures[name]
+                if (element is MethodModel && signature != null) {
+                    builder.withMethod(name, signature, element.flags().flagsMask()) {
+                        it.with(element.code().orElseThrow())
+                    }
+                } else {
+                    builder.with(element)
+                }
+            }
+            defineClass(null, code, 0, code.size)
+        }
+
+        override fun loadClass(name: String) =
+            if (name == SpwHooks.CONTROLLER) stub else super.loadClass(name)
+    }
     val commands = LibraryCommands(lazy { QueueCommands(loader) })
+    queueActions.clear()
     for (action in listOf("play", "play-next", "enqueue")) commands.execute(action, host.song.id)
-    check(QueueStub.actions == listOf("play", "AfterCurrent", "AtQueueEnd"))
+    check(queueActions == listOf("play", "AfterCurrent", "AtQueueEnd"))
 }
 
-internal class Song(val id: String, val title: String, val artist: String, val album: String, val author: String, val path: String)
+internal val queueActions = mutableListOf<String>()
 
-// Match the public JVM visibility of the host controller across the library boundary.
 internal object QueueStub {
-    enum class Position { AfterCurrent, AtQueueEnd }
-    val actions = mutableListOf<String>()
-    fun addToPlay(item: Song) {
-        check(item.id == "one" && item.path == "test.flac")
-        actions += "play"
+    private val hooks = SpwHooks(WorkshopApi::class.java.classLoader)
+
+    fun addToPlay(item: Any) {
+        check(hooks.resolve(SpwHooks.MEDIA_ID).invoke(item) == "one")
+        check(hooks.resolve(SpwHooks.MEDIA_PATH).invoke(item) == "test.flac")
+        queueActions += "play"
     }
-    fun addToPlayNext(position: Position, vararg items: Song) {
-        check(items.single().id == "one")
-        actions += position.name
+
+    fun addToPlayNext(position: Enum<*>, vararg items: Any) {
+        check(hooks.resolve(SpwHooks.MEDIA_ID).invoke(items.single()) == "one")
+        queueActions += position.name
     }
 }
 
