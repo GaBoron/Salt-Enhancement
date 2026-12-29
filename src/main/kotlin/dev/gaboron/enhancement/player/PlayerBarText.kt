@@ -5,8 +5,6 @@ package dev.gaboron.enhancement.player
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.basicMarquee
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -19,7 +17,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsConfiguration
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Constraints
@@ -28,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import com.xuncorp.spw.workshop.api.WorkshopApi
 import com.xuncorp.spw.workshop.api.hook.HookRegistrar
+import io.github.gaboron.spwhooks.compose.MiniPlayerLocator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -120,47 +118,36 @@ private class TrackLabels(
     private val artistDisplay = display(artist)
     private val subtitleDisplay = expansion?.let { watch.expandSubtitle(it) }
 
-    fun attach(): Unit = with(nodes) {
-        val bar = row?.takeIf { it.isAttached } ?: return
-        val cover = bar.childrenInfo.firstOrNull() ?: return
-        val info = cover.childrenInfo.lastOrNull() ?: return
-        if (info.modifier != Modifier.fillMaxWidth() && !column.owns(info)) return
-        column.applyTo(info, Modifier.onGloballyPositioned { coordinates ->
-            // Measure relative to this bar, including its actual artwork and capsule insets.
-            if (expansion != null) {
-                val start = bar.coordinates.localPositionOf(coordinates, Offset.Zero).x.roundToInt()
-                val inset = with(bar.density) { 20.dp.roundToPx() }
-                expansion.compactWidth = coordinates.size.width
-                expansion.available = bar.width - start - inset
-            }
-            update(cover, info)
-        })
-        update(cover, info)
-    }
+    private val observe = watch.onGloballyPositioned { attach() }
 
-    private fun update(cover: LayoutInfo, info: LayoutInfo) = with(nodes) {
-        val isCollapsed = cover.childrenInfo.size == 2
-        val labels = if (isCollapsed || marquee) info.findLabels() else null
-        title.applyTo(labels?.first(), if (isCollapsed) titleDisplay else marqueeDisplay)
-
-        // AnimatedContent keeps both slots while the pointer hints enter or exit.
-        // MiniPlayerSubtitle fills the slot and animates its own content, including
-        // the artist fallback. Leave its children and the separate hint row intact.
-        val slots = if (isCollapsed) labels.orEmpty().drop(2).flatMap { it.childrenInfo } else emptyList()
-        val children = slots.flatMap { it.childrenInfo }
-        artist.applyTo(children.firstOrNull { it.hasText }, artistDisplay)
-        val lyrics = children.singleOrNull { child ->
-            !child.hasText && child.modifier.any { it == Modifier.fillMaxWidth() }
+    fun attach() {
+        val bar = row ?: return
+        val match = nodes.locator.locate(bar)
+        if (match == null) {
+            restore()
+            return
         }
-        // AnimatedContent replaces its modifier on both ends of a line change.
-        // Keep the expanded constraints on the enclosing slot throughout.
-        val lyricSlot = lyrics?.let { line -> slots.singleOrNull { line in it.childrenInfo } }
-        subtitle.applyTo(lyricSlot, subtitleDisplay ?: watch)
-        hints.applyTo(children.firstOrNull { it !== lyrics && !it.hasText }, watch)
+        column.applyTo(match.column, observe)
+        if (expansion != null && match.column.isPlaced && bar.isPlaced) {
+            val coordinates = match.column.coordinates
+            val start = bar.coordinates.localPositionOf(coordinates, Offset.Zero).x.roundToInt()
+            val inset = with(bar.density) { 20.dp.roundToPx() }
+            expansion.compactWidth = coordinates.size.width
+            expansion.available = bar.width - start - inset
+        }
+        val collapsed = match.expanded == false
+        title.applyTo(match.title.takeIf { collapsed || marquee }, if (collapsed) titleDisplay else marqueeDisplay)
+        artist.applyTo(match.artist, artistDisplay)
+        subtitle.applyTo(match.lyricsContainer, subtitleDisplay ?: watch)
+        hints.applyTo(match.hints, watch)
     }
 
     fun close() {
         row = null
+        restore()
+    }
+
+    private fun restore() {
         column.restore()
         title.restore()
         artist.restore()
@@ -230,14 +217,7 @@ internal class PlayerBarNodes : io.github.gaboron.spwhooks.compose.LayoutNodes()
         get() = read.invoke(this) as Modifier
         set(value) { write.invoke(this, value) }
     val LayoutInfo.config get() = semantics.invoke(this) as? SemanticsConfiguration
-    val LayoutInfo.hasText get() = config?.getOrNull(SemanticsProperties.Text) != null
-
-    // Walk through AnimatedContent wrappers only while there is a single layout.
-    fun LayoutInfo.findLabels(): List<LayoutInfo>? {
-        val items = childrenInfo
-        if (items.size >= 3 && items.first().hasText && items[1].modifier == Modifier.height(2.dp)) return items
-        return items.singleOrNull()?.findLabels()
-    }
+    val locator by lazy { MiniPlayerLocator() }
 }
 
 // Hover replaces the artist with a row of hints, then creates a new text node.
@@ -257,7 +237,7 @@ private class Decoration(private val nodes: PlayerBarNodes) {
     private var original: Modifier = Modifier
     private var applied: Modifier = Modifier
 
-    fun owns(node: LayoutInfo) = target === node && with(nodes) { node.modifier === applied }
+    private fun owns(node: LayoutInfo) = target === node && with(nodes) { node.modifier === applied }
 
     fun lineEnd(): Float? = with(nodes) {
         val read = target?.config?.getOrNull(SemanticsActions.GetTextLayoutResult)?.action ?: return null

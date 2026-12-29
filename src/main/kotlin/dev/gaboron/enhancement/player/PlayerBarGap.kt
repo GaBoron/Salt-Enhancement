@@ -261,16 +261,7 @@ private class HiddenTimeRow(scope: kotlinx.coroutines.CoroutineScope) {
 
     private fun apply(): Unit = with(nodes) {
         val parent = column?.takeIf { it.isAttached } ?: return
-        val items = parent.childrenInfo
-        // SPW 1.21+ wraps MiniTimeText inside MiniPlayerTrackInfo's AnimatedContent slot
-        // ([MiniTimeText Row, artist Text]); earlier builds placed it directly in the Column
-        // ([title, Spacer(2.dp), MiniTimeText Row, artist Text]).
-        val row = when {
-            items.size >= 3 && items[1].modifier == Modifier.height(2.dp) -> items[2]
-            items.size >= 2 && items.last().hasText ->
-                items[items.lastIndex - 1].takeIf { !it.hasText && it.childrenInfo.isNotEmpty() }
-            else -> null
-        } ?: return
+        val row = nodes.locator.expandedTimeRow(parent) ?: return restore()
         if (target === row && row.modifier === applied) return
         restore()
         original = row.modifier
