@@ -191,29 +191,103 @@ internal class TestNavigation {
 }
 
 internal object TestLyricsHost {
-    private val contentCtor = Class.forName("com.xuncorp.voxzen.service.PlaybackLyricsContent").constructors.single()
-    private val documentCtor = contentCtor.parameterTypes[1].getConstructor(String::class.java, List::class.java)
+    private val contentType = Class.forName("com.xuncorp.voxzen.service.PlaybackLyricsContent")
+    private val contentFactory: (String?, Any) -> Any = run {
+        val twoArg = contentType.declaredConstructors.singleOrNull { it.parameterCount == 2 }
+        if (twoArg != null) {
+            twoArg.isAccessible = true
+            return@run { id: String?, doc: Any -> twoArg.newInstance(id, doc) }
+        }
+        val defaultCtor = contentType.declaredConstructors.single { ctor ->
+            val params = ctor.parameterTypes
+            val maskIndex = defaultMaskIndex(params)
+            maskIndex != null && maskIndex >= 2
+        }
+        defaultCtor.isAccessible = true
+        val params = defaultCtor.parameterTypes
+        val maskIndex = defaultMaskIndex(params)!!
+        val mask = ((1 shl maskIndex) - 1) and 3.inv()
+        return@run { id: String?, doc: Any ->
+            val args = arrayOfNulls<Any?>(params.size)
+            args[0] = id
+            args[1] = doc
+            args[maskIndex] = mask
+            defaultCtor.newInstance(*args)
+        }
+    }
+    private val documentType = contentType.getMethod("getDocument").returnType
+    private val documentFactory: (String, List<Any>) -> Any = run {
+        val simple = documentType.declaredConstructors.singleOrNull {
+            it.parameterTypes.toList() == listOf(String::class.java, List::class.java)
+        }
+        if (simple != null) {
+            simple.isAccessible = true
+            return@run { text: String, rows: List<Any> -> simple.newInstance(text, rows) }
+        }
+        val defaultCtor = documentType.declaredConstructors.single { ctor ->
+            val params = ctor.parameterTypes
+            val maskIndex = defaultMaskIndex(params)
+            maskIndex != null && maskIndex >= 2 &&
+                params[0] == String::class.java && params[1] == List::class.java
+        }
+        defaultCtor.isAccessible = true
+        val params = defaultCtor.parameterTypes
+        val maskIndex = defaultMaskIndex(params)!!
+        val mask = ((1 shl maskIndex) - 1) and 3.inv()
+        return@run { text: String, rows: List<Any> ->
+            val args = arrayOfNulls<Any?>(params.size)
+            args[0] = text
+            args[1] = rows
+            args[maskIndex] = mask
+            defaultCtor.newInstance(*args)
+        }
+    }
     private val lineType = (Class.forName("com.xuncorp.voxzen.service.PlaybackMonitor")
         .getMethod("getLyricsLine").genericReturnType as java.lang.reflect.ParameterizedType)
         .actualTypeArguments.single() as Class<*>
-    private val lineCtor = lineType.constructors.single()
+    private val lineCtor = (lineType.constructors.singleOrNull() ?: lineType.declaredConstructors.single { ctor ->
+        val params = ctor.parameterTypes
+        val maskIndex = defaultMaskIndex(params)
+        maskIndex != null && maskIndex >= 4 &&
+            params[0] == Long::class.javaPrimitiveType &&
+            params[1] == Long::class.javaPrimitiveType &&
+            params[2] == List::class.java &&
+            params[3] == String::class.java
+    }).apply { isAccessible = true }
     private val cellCtor = run {
         val typed = lineType.declaredConstructors.first {
             it.genericParameterTypes.size >= 3 && it.genericParameterTypes[2] is java.lang.reflect.ParameterizedType
         }
         val cellType = (typed.genericParameterTypes[2] as java.lang.reflect.ParameterizedType)
             .actualTypeArguments.single() as Class<*>
-        cellType.constructors.single()
+        (cellType.declaredConstructors.singleOrNull {
+            it.parameterTypes.toList() == listOf(
+                Long::class.javaPrimitiveType,
+                Long::class.javaPrimitiveType,
+                String::class.java,
+            )
+        } ?: cellType.constructors.single()).apply { isAccessible = true }
+    }
+
+    private fun defaultMaskIndex(params: Array<Class<*>>): Int? = when {
+        params.size >= 2 &&
+            params.last().name == "kotlin.jvm.internal.DefaultConstructorMarker" &&
+            params[params.lastIndex - 1] == Int::class.javaPrimitiveType -> params.lastIndex - 1
+        params.isNotEmpty() && params.last() == Int::class.javaPrimitiveType -> params.lastIndex
+        else -> null
     }
 
     fun line(start: Long, end: Long, text: String, translation: String = "译文"): Any {
         val cells = if (text.isEmpty()) emptyList<Any>() else listOf(cellCtor.newInstance(start, end, text))
-        val args = lineCtor.parameterTypes.mapIndexed { index, param ->
+        val params = lineCtor.parameterTypes
+        val maskIndex = defaultMaskIndex(params)
+        val args = params.mapIndexed { index, param ->
             when {
                 index == 0 -> start
                 index == 1 -> end
                 index == 2 -> cells
                 index == 3 -> translation
+                index == maskIndex -> -1 and 0xF.inv()
                 param == List::class.java -> emptyList<Any>()
                 param == Boolean::class.javaPrimitiveType -> false
                 param == Int::class.javaPrimitiveType -> 0xFFFF0
@@ -224,5 +298,5 @@ internal object TestLyricsHost {
     }
 
     fun content(id: String?, plainText: String = "", rows: List<Any> = emptyList()): Any =
-        contentCtor.newInstance(id, documentCtor.newInstance(plainText, rows))
+        contentFactory(id, documentFactory(plainText, rows))
 }

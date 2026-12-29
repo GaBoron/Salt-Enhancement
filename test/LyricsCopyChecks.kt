@@ -22,8 +22,9 @@ private class Action(val text: @Composable () -> Unit, val click: () -> Unit, va
 
 fun main() {
     val submenu = lyricsSubmenu()
-    WorkshopUi.checkMethods(submenu)
-    check(submenu.trySetAccessible())
+    val method = submenu.method
+    WorkshopUi.checkMethods(method)
+    check(method.trySetAccessible())
     val clipboard = Clipboard("test")
     fun pasted() = clipboard.getData(DataFlavor.stringFlavor) as String
     val warnings = mutableListOf<String>()
@@ -35,50 +36,60 @@ fun main() {
     val menu = LyricsCopyMenu({ warnings.add(it) }, { lyrics }, { clipboard })
     var nativeCalls = 0
     val original: () -> Unit = { nativeCalls++ }
+    val onAction: (Any?) -> Unit = { nativeCalls++ }
     fun actions(enabled: Boolean): List<Action> {
         val content: PopupMenuScope.() -> Unit = {
-            submenu.invoke(null, original, enabled, this)
+            if (method.parameterCount == 3) {
+                method.invoke(null, original, enabled, this)
+            } else {
+                method.invoke(null, enabled, enabled, enabled, null, onAction, this)
+            }
             menu.appendFormats(this, enabled)
         }
         val builder = Class.forName("com.moriafly.salt.ui.popup.PopupMenuScopeKt")
             .getMethod("buildMenuEntries", Function1::class.java)
-        return (builder.invoke(null, content) as List<*>).map { entry ->
+        return (builder.invoke(null, content) as List<*>).mapNotNull { entry ->
             val type = checkNotNull(entry).javaClass
+            val getText = type.methods.firstOrNull { it.name == "getText" } ?: return@mapNotNull null
             check(type.getMethod("getCloseOnClick").invoke(entry) == true)
             @Suppress("UNCHECKED_CAST")
             Action(
-                type.getMethod("getText").invoke(entry) as @Composable () -> Unit,
+                getText.invoke(entry) as @Composable () -> Unit,
                 type.getMethod("getOnClick").invoke(entry) as () -> Unit,
                 type.getMethod("getEnabled").invoke(entry) as Boolean
             )
         }
     }
-    check(actions(false).none { it.enabled })
+    val disabledActions = actions(false)
+    val appendedDisabled = disabledActions.takeLast(4)
+    check(appendedDisabled.none { it.enabled })
     val items = actions(true)
-    check(items.size == 5 && items.all { it.enabled })
-    items.first().click()
+    val appended = items.takeLast(4)
+    val nativeSpl = items[items.size - 5]
+    check(items.size >= 5 && nativeSpl.enabled && appended.all { it.enabled })
+    nativeSpl.click()
     check(nativeCalls == 1)
-    checkLabels(items)
-    items[1].click()
+    checkLabels(listOf(nativeSpl) + appended)
+    appended[0].click()
     check(pasted() == "Hi & 🎵\n你好\nni hao\n尾声")
-    items[2].click()
+    appended[1].click()
     check(pasted() == "[00:01.200]Hi & 🎵\n[00:01.200]你好\n[00:01.200]ni hao\n[00:03.000]尾声")
-    items[3].click()
+    appended[2].click()
     check(pasted() == "[00:01.200]<00:01.200>Hi <00:01.500><00:01.700>& 🎵<00:02.200>\n" +
         "[00:01.200]你好\n[00:01.200]ni hao\n[00:03.000]尾声<00:04.000>")
-    items[4].click()
+    appended[3].click()
     val xml = pasted()
     checkTtml(xml)
     check(warnings.isEmpty())
 
     lyrics = emptyList()
-    check(actions(true).drop(1).none { it.enabled })
+    check(actions(true).takeLast(4).none { it.enabled })
     lyrics = sample.drop(1)
-    items[1].click()
+    appended[0].click()
     check(warnings.size == 1 && pasted() == xml)
     lyrics = sample
     menu.close()
-    items[1].click()
+    appended[0].click()
     check(pasted() == xml && nativeCalls == 1)
     val mismatched = sample.first().copy(pureMainText = "不同正文", pureSubText = null)
     check(LyricsCopyFormat.ENHANCED_LRC.encode(listOf(mismatched)) == "[00:01.200]不同正文<00:02.200>")
