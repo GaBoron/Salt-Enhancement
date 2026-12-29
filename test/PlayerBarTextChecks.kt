@@ -22,12 +22,35 @@ import dev.gaboron.enhancement.ui.DesktopUi
 import dev.gaboron.enhancement.ui.TestNavigation
 import kotlinx.coroutines.delay
 import org.jetbrains.skia.Bitmap
+import java.lang.reflect.Proxy
 import kotlin.math.roundToInt
 
 @Suppress("UNCHECKED_CAST")
 internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: ProvidedValue<*>, scale: Float) {
     val ui = DesktopUi(WorkshopApi::class.java, "player.mini")
     val cover = with(ui) { marked("MiniPlayerCoverItem").target() }
+    val lyricLocal = with(ui) {
+        val coverOwner = marked("MiniPlayerCoverItem").owner()
+        methods.filter { it.owner() == coverOwner }.flatMap { it.calls() }.single {
+            it.owner().asInternalName().contains("/screen/lyrics/") &&
+                it.type().equalsString("()Landroidx/compose/runtime/ProvidableCompositionLocal;")
+        }.target().invoke(null) as ProvidableCompositionLocal<Any?>
+    }
+    // Exercise the native subtitle container with its fallback text, without a playback service.
+    val subtitle = with(DesktopUi(WorkshopApi::class.java, "screen.lyrics")) {
+        marked("DesktopLyricsUi.MiniPlayerSubtitle").target().apply { isAccessible = true }
+    }
+    val type = subtitle.declaringClass
+    val renderer = type.fields.single { it.type == type }.get(null)
+    val lyrics = Proxy.newProxyInstance(type.classLoader, type.interfaces) { proxy, method, args ->
+        when (method.name) {
+            "hashCode" -> System.identityHashCode(proxy)
+            "equals" -> proxy === args[0]
+            "toString" -> "Test mini lyrics"
+            else -> subtitle.invoke(renderer, null, args[1], args[2], 0)
+        }
+    }
+    var showLyrics by mutableStateOf(false)
     val locals = with(ui) {
         marked("MiniPlayerCoverItem").calls().filter {
             it.type().equalsString("()Landroidx/compose/runtime/ProvidableCompositionLocal;")
@@ -47,7 +70,10 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
     val width = (800 * scale).roundToInt()
     val height = (64 * scale).roundToInt()
     val scene = ImageComposeScene(width, height, Density(scale)) {
-        CompositionLocalProvider(owner, locals[0] provides currentSheet, locals[1] provides geometry) {
+        CompositionLocalProvider(
+            owner, locals[0] provides currentSheet, locals[1] provides geometry,
+            lyricLocal provides if (showLyrics) lyrics else null
+        ) {
             Row(
                 Modifier.wrapContentWidth(Alignment.Start).width(barWidth.dp).fillMaxHeight(),
                 verticalAlignment = Alignment.CenterVertically
@@ -143,6 +169,24 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
         }
         check(rightEdge(full.title) > 380 && rightEdge(full.artist) > 310)
         check(frame(2500, expanded = true) == full)
+        showLyrics = true
+        repeat(8) { advance(100) }
+        val subtitleFrame = frame(expanded = true)
+        check(rightEdge(subtitleFrame.artist) > 310) { "Mini lyrics stayed compact" }
+        loadTrack(long, long.repeat(2))
+        repeat(4) { advance(100) }
+        check(rightEdge(frame(expanded = true).artist) > 550)
+        alpha = 1f
+        frame()
+        alpha = 0f
+        val subtitleEdges = List(15) { rightEdge(frame(32, expanded = true).artist) }
+        check(subtitleEdges.distinct().size >= 5 && subtitleEdges.last() > 550 &&
+            subtitleEdges.zipWithNext().all { (a, b) -> b >= a }
+        ) { "Subtitle reveal: $subtitleEdges" }
+        loadTrack(long, long + " II")
+        showLyrics = false
+        repeat(8) { advance(100) }
+        check(frame(expanded = true) == full)
         alpha = 0.01f
         check(frame() == normal)
         alpha = 0f

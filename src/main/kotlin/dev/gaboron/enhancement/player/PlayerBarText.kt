@@ -112,11 +112,13 @@ private class TrackLabels(
     private val column = Decoration(nodes)
     private val title = Decoration(nodes)
     private val artist = Decoration(nodes)
+    private val subtitle = Decoration(nodes)
     private val hints = Decoration(nodes)
     private val marqueeDisplay = if (marquee) watch.playerBarMarquee() else watch
     private fun display(line: Decoration) = if (expansion != null) watch.expandText(expansion, line) else marqueeDisplay
     private val titleDisplay = display(title)
     private val artistDisplay = display(artist)
+    private val subtitleDisplay = expansion?.let { watch.expandSubtitle(it) }
 
     fun attach(): Unit = with(nodes) {
         val bar = row?.takeIf { it.isAttached } ?: return
@@ -142,12 +144,16 @@ private class TrackLabels(
         title.applyTo(labels?.first(), if (isCollapsed) titleDisplay else marqueeDisplay)
 
         // AnimatedContent keeps both slots while the pointer hints enter or exit.
-        // Only a direct text child is an artist. Never descend into the hint row.
+        // MiniPlayerSubtitle fills the slot and animates its own content, including
+        // the artist fallback. Leave its children and the separate hint row intact.
         val slots = if (isCollapsed) labels.orEmpty().drop(2).flatMap { it.childrenInfo } else emptyList()
         val children = slots.flatMap { it.childrenInfo }
-        val secondary = children.firstOrNull { it.hasText }
-        artist.applyTo(secondary, artistDisplay)
-        hints.applyTo(children.firstOrNull { !it.hasText }, watch)
+        artist.applyTo(children.firstOrNull { it.hasText }, artistDisplay)
+        val lyrics = children.singleOrNull { child ->
+            !child.hasText && child.modifier.any { it == Modifier.fillMaxWidth() }
+        }
+        subtitle.applyTo(lyrics, subtitleDisplay ?: watch)
+        hints.applyTo(children.firstOrNull { it !== lyrics && !it.hasText }, watch)
     }
 
     fun close() {
@@ -155,6 +161,7 @@ private class TrackLabels(
         column.restore()
         title.restore()
         artist.restore()
+        subtitle.restore()
         hints.restore()
     }
 }
@@ -167,6 +174,24 @@ private class TextExpansion(controlsAlpha: () -> Float) {
     var compactWidth by mutableIntStateOf(0)
     var available by mutableIntStateOf(0)
 }
+
+// The host draws timed lyrics against a finite viewport. Give it the final width
+// once, then reveal it without reflowing the line on every animation frame.
+private fun Modifier.expandSubtitle(expansion: TextExpansion): Modifier =
+    layout { measurable, constraints ->
+        val width = if (expansion.hidden) maxOf(constraints.maxWidth, expansion.available) else constraints.maxWidth
+        val line = measurable.measure(constraints.copy(maxWidth = width))
+        layout(constraints.constrainWidth(line.width), line.height) { line.place(0, 0) }
+    }.drawWithContent {
+        val compact = expansion.compactWidth.toFloat()
+        if (expansion.hidden && size.width > compact) {
+            clipRect(right = lerp(compact, size.width, expansion.progress.value)) {
+                this@drawWithContent.drawContent()
+            }
+        } else {
+            drawContent()
+        }
+    }
 
 // Keep the native hit targets and measure once. Read progress only while drawing.
 private fun Modifier.expandText(expansion: TextExpansion, label: Decoration): Modifier {
