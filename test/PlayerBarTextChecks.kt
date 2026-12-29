@@ -19,6 +19,7 @@ import com.moriafly.salt.ui.BottomSheetState
 import com.moriafly.salt.ui.BottomSheetValue
 import com.xuncorp.spw.workshop.api.WorkshopApi
 import dev.gaboron.enhancement.ui.DesktopUi
+import dev.gaboron.enhancement.ui.TestLyricsHost
 import dev.gaboron.enhancement.ui.TestNavigation
 import kotlinx.coroutines.delay
 import org.jetbrains.skia.Bitmap
@@ -36,18 +37,24 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
                 it.type().equalsString("()Landroidx/compose/runtime/ProvidableCompositionLocal;")
         }.target().invoke(null) as ProvidableCompositionLocal<Any?>
     }
-    // Exercise the native subtitle container with its fallback text, without a playback service.
+    // Drive native subtitle transitions without a playback service.
     val subtitle = with(DesktopUi(WorkshopApi::class.java, "screen.lyrics")) {
         marked("DesktopLyricsUi.MiniPlayerSubtitle").target().apply { isAccessible = true }
     }
     val type = subtitle.declaringClass
     val renderer = type.fields.single { it.type == type }.get(null)
+    val selection = subtitle.parameterTypes.first().constructors.single()
+    var selected by mutableStateOf<Any?>(null)
+    fun selectLine(start: Long, value: String) {
+        val line = TestLyricsHost.line(start, start + 2000, value)
+        selected = selection.newInstance(line, null, null)
+    }
     val lyrics = Proxy.newProxyInstance(type.classLoader, type.interfaces) { proxy, method, args ->
         when (method.name) {
             "hashCode" -> System.identityHashCode(proxy)
             "equals" -> proxy === args[0]
             "toString" -> "Test mini lyrics"
-            else -> subtitle.invoke(renderer, null, args[1], args[2], 0)
+            else -> subtitle.invoke(renderer, selected, args[1], args[2], 0)
         }
     }
     var showLyrics by mutableStateOf(false)
@@ -183,6 +190,27 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
         check(subtitleEdges.distinct().size >= 5 && subtitleEdges.last() > 550 &&
             subtitleEdges.zipWithNext().all { (a, b) -> b >= a }
         ) { "Subtitle reveal: $subtitleEdges" }
+        // Both lines start with the same glyph. The native vertical slide must
+        // keep its left edge fixed, including the frame that drops the old line.
+        val wide = "Wide ".repeat(15)
+        selectLine(0L, wide)
+        repeat(32) { frame(32, expanded = true) }
+        fun leftEdge(line: List<Int>) = line.minOf { it % width }
+        val origin = leftEdge(frame(expanded = true).artist)
+        for ((index, value) in listOf("Wide", wide).withIndex()) {
+            selectLine((index + 1) * 2000L, value)
+            val edges = List(64) {
+                val pixels = frame(16, expanded = true).artist
+                check(leftEdge(pixels) == origin) { "Mini lyric shifted horizontally at frame $it" }
+                rightEdge(pixels)
+            }
+            if (value == wide) {
+                check(edges.last() > 450 && edges.dropWhile { it <= 450 }.all { it > 450 }) {
+                    "Mini lyric lost its expanded width: $edges"
+                }
+            }
+        }
+        selected = null
         loadTrack(long, long + " II")
         showLyrics = false
         repeat(8) { advance(100) }

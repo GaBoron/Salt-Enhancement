@@ -152,7 +152,10 @@ private class TrackLabels(
         val lyrics = children.singleOrNull { child ->
             !child.hasText && child.modifier.any { it == Modifier.fillMaxWidth() }
         }
-        subtitle.applyTo(lyrics, subtitleDisplay ?: watch)
+        // AnimatedContent replaces its modifier on both ends of a line change.
+        // Keep the expanded constraints on the enclosing slot throughout.
+        val lyricSlot = lyrics?.let { line -> slots.singleOrNull { line in it.childrenInfo } }
+        subtitle.applyTo(lyricSlot, subtitleDisplay ?: watch)
         hints.applyTo(children.firstOrNull { it !== lyrics && !it.hasText }, watch)
     }
 
