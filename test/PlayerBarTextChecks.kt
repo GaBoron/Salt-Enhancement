@@ -81,16 +81,22 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
     val locator = MiniPlayerLocator()
     lateinit var row: LayoutInfo
     fun nodes() = checkNotNull(locator.locate(row))
-    val scene = ImageComposeScene(width, height, Density(scale)) {
+    @Composable
+    fun CoverHost(modifier: Modifier) {
         CompositionLocalProvider(
-            owner, locals[0] provides currentSheet, locals[1] provides geometry,
+            locals[0] provides currentSheet,
             lyricLocal provides if (showLyrics) lyrics else null
         ) {
+            cover.invoke(null, {}, modifier, null, currentComposer, 0, 4)
+        }
+    }
+    val scene = ImageComposeScene(width, height, Density(scale)) {
+        CompositionLocalProvider(owner, locals[1] provides geometry) {
             Row(
                 Modifier.wrapContentWidth(Alignment.Start).width(barWidth.dp).fillMaxHeight(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                cover.invoke(null, {}, Modifier.weight(1f), null, currentComposer, 0, 4)
+                CoverHost(Modifier.weight(1f))
                 Spacer(Modifier.width(240.dp))
                 Spacer(Modifier.weight(1f))
                 currentComposer.apply<Unit, Any>(Unit) { row = this as LayoutInfo }
@@ -166,6 +172,16 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
             repeat(6) { advance(150) }
             check(checkNotNull(nodes().artist) !== original && nodes().hints == null)
             check(frame().artist == both.artist && frame(2000).artist != both.artist)
+
+            currentSheet = expandedSheet
+            repeat(12) { advance(100) }
+            check(nodes().expanded == true && nodes().timeRow != null)
+            currentSheet = sheet
+            repeat(12) { advance(100) }
+            val returned = frame()
+            val returnedLater = frame(2000)
+            check(returnedLater.title != returned.title) { "Title marquee lost after returning from expanded player" }
+            check(returnedLater.artist != returned.artist) { "Artist marquee lost after returning from expanded player" }
         }
         text.mode = PlayerBarTextMode.select(marquee = true, expand = true)
         repeat(3) { advance() }

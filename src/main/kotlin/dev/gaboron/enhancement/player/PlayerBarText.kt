@@ -116,7 +116,7 @@ private class TrackLabels(
     private fun display(line: Decoration) = if (expansion != null) watch.expandText(expansion, line) else marqueeDisplay
     private val titleDisplay = display(title)
     private val artistDisplay = display(artist)
-    private val subtitleDisplay = expansion?.let { watch.expandSubtitle(it) }
+    private val subtitleDisplay = expansion?.let { watch.expandSubtitle(it) } ?: marqueeDisplay
 
     private val observe = watch.onGloballyPositioned { attach() }
 
@@ -138,7 +138,7 @@ private class TrackLabels(
         val collapsed = match.expanded == false
         title.applyTo(match.title.takeIf { collapsed || marquee }, if (collapsed) titleDisplay else marqueeDisplay)
         artist.applyTo(match.artist, artistDisplay)
-        subtitle.applyTo(match.lyricsContainer, subtitleDisplay ?: watch)
+        subtitle.applyTo(match.lyricsContainer, subtitleDisplay)
         hints.applyTo(match.hints, watch)
     }
 
