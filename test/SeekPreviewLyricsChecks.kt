@@ -120,7 +120,16 @@ private fun checkSeekPreviewSetting() {
         settings.change("seek_preview_lyrics" to true)
         check(hooks.registered.keys == setOf(feature.surfaceSite))
         check(hooks.hookedMethods.keys == setOf(feature.hoverStateFactory))
-        check(settings.permissionChecks > 0)
+        check(settings.permissionChecks == 1)
+        settings.hookGranted = false
+        settings.change("seek_preview_lyrics" to true, "player_bar_progress" to true)
+        check(settings.permissionChecks == 2)
+        check(settings.notices.single().contains("Hook"))
+        check(hooks.registered.isEmpty() && hooks.hookedMethods.isEmpty())
+        settings.hookGranted = true
+        repeat(2) { settings.change("seek_preview_lyrics" to true) }
+        check(hooks.registered.keys == setOf(feature.surfaceSite))
+        check(hooks.hookedMethods.keys == setOf(feature.hoverStateFactory))
         settings.change()
         check(hooks.registered.isEmpty() && hooks.hookedMethods.isEmpty())
         settings.change("seek_preview_lyrics" to true)

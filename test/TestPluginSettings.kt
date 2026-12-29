@@ -13,6 +13,8 @@ import java.util.function.Consumer
 internal class TestPluginSettings(override val hookRegistrar: HookRegistrar) : WorkshopApi {
     var permissionChecks = 0
         private set
+    var hookGranted = true
+    val notices = mutableListOf<String>()
     private var listener: Consumer<ConfigHelper>? = null
     private var values = emptyMap<String, Boolean>()
 
@@ -47,12 +49,15 @@ internal class TestPluginSettings(override val hookRegistrar: HookRegistrar) : W
             "createConfigManager" -> settings
             "isPermissionGranted" -> {
                 permissionChecks++
-                args.single() == PluginPermission.CLASS_TRANSFORM
+                hookGranted && args.single() == PluginPermission.CLASS_TRANSFORM
             }
             else -> error(name)
         }
     }
-    override val ui get() = error("Unexpected notice")
+    override val ui = stub<WorkshopApi.Ui> { name, args ->
+        check(name == "toast" && !hookGranted) { "Unexpected notice: ${args.firstOrNull()}" }
+        notices.add(args.first() as String)
+    }
     override val playback get() = error("Unexpected playback access")
     override val library get() = error("Unexpected library access")
 }

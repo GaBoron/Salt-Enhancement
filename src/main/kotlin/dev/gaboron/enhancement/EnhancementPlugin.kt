@@ -44,25 +44,43 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     private var audio: AudioImport? = null
     private var positionMemory: PlaybackPositionMemory? = null
     private var volumeMemory: DeviceVolumeMemory? = null
-    private var alphabetIndex: AlphabetIndex? = null
     private var playerBar: PlayerBarGap? = null
     private var playerBarText: PlayerBarText? = null
-    private var shuffleQueue: ShuffleQueue? = null
-    private var smoothProgress: SmoothProgress? = null
-    private var seekPreviewLyrics: SeekPreviewLyrics? = null
-    private var volumeDevices: VolumeDevicePicker? = null
-    private var lyricsCopy: LyricsCopyMenu? = null
-    private var keepAwake: PlayerKeepAwake? = null
     private var sidebar: SidebarEnhancements? = null
-    private var pluginUpdates: PluginUpdatePrompt? = null
     private val smtc = SmtcFix(context)
-    private var smtcLyrics: SmtcLyrics? = null
     private val startup = WindowsStartup(context)
     private val openWith = WindowsOpenWith(context)
     private val autoCenterCover = AutoCenterCover(::warn)
     private val shortcuts = ExtraShortcuts(::warn)
     private val cli = CliControl(::warn)
     private val libraryRefresh = StartupLibraryRefresh(::warn)
+    private val smtcLyrics = FeatureSwitch("SMTC 歌词") {
+        SmtcLyrics(::warn)
+    }
+    private val pluginUpdates = FeatureSwitch("插件更新提醒") {
+        PluginUpdatePrompt(::warn).apply { show() }
+    }
+    private val alphabetIndex = FeatureSwitch("字母索引") {
+        AlphabetIndex.resolve(WorkshopApi::class.java).also { it.install(WorkshopApi.hookRegistrar) }
+    }
+    private val shuffleQueue = FeatureSwitch("显示随机播放顺序") {
+        ShuffleQueue().also { it.install(WorkshopApi.hookRegistrar) }
+    }
+    private val smoothProgress = FeatureSwitch("进度条平滑移动") {
+        SmoothProgress().also { it.install(WorkshopApi.hookRegistrar) }
+    }
+    private val seekPreviewLyrics = FeatureSwitch("进度条预览歌词") {
+        SeekPreviewLyrics.resolve(WorkshopApi::class.java).also { it.install(WorkshopApi.hookRegistrar) }
+    }
+    private val volumeDevices = FeatureSwitch("音量弹窗输出设备选择") {
+        VolumeDevicePicker.resolve(WorkshopApi::class.java).also { it.install(WorkshopApi.hookRegistrar) }
+    }
+    private val lyricsCopy = FeatureSwitch("更多歌词复制格式") {
+        LyricsCopyMenu(::warn).also { it.install(WorkshopApi.hookRegistrar) }
+    }
+    private val keepAwake = FeatureSwitch("播放页常亮") {
+        PlayerKeepAwake(::warn).also { it.install(WorkshopApi.hookRegistrar) }
+    }
     private val listener = Consumer<ConfigHelper> { if (it.reload()) applySettings(it) }
 
     @Synchronized
@@ -90,92 +108,59 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         configureVolumeMemory(manager, config.get("remember_device_volume", false))
         smtc.configure(config.get("smtc_identity", false))
         autoCenterCover.configure(config.get("center_cover_without_lyrics", false))
-        val formats = AudioFormats(config.get("extra_audio", false), config.get("audio_containers", false))
-        val showAlphabetIndex = config.get("alphabet_index", false)
-        val compact = config.get("compact_sidebar", false)
-        val lineIcons = config.get("sidebar_line_icons", false)
-        val rightGap = config.get("player_bar_right_gap", false)
-        val showBarProgress = config.get("player_bar_progress", false)
-        val showBarLyrics = config.get("player_bar_lyrics", false)
-        val shuffle = config.get("show_shuffle_order", false)
-        val smooth = config.get("smooth_progress", false)
-        val seekLyrics = config.get("seek_preview_lyrics", false)
-        val showDevices = config.get("volume_output_devices", false)
-        val textMode = PlayerBarTextMode.select(
-            marquee = config.get("player_bar_marquee", false),
-            expand = config.get("player_bar_expand", false)
-        )
-        val copyFormats = config.get("lyrics_copy_formats", false)
-        val showSmtcLyrics = config.get("smtc_lyrics", false)
-        val awake = config.get("player_keep_awake", false)
-        val checkUpdates = pluginContext.spwChannel == Channel.MS && config.get("check_plugin_updates", false)
+
+        // Query permission only for requested hooks and share the result for this reload.
+        val permission = lazy(LazyThreadSafetyMode.NONE) {
+            WorkshopApi.manager.isPermissionGranted(PluginPermission.CLASS_TRANSFORM)
+        }
+        fun hookEnabled(key: String) = config.get(key, false) && permission.value
+
         val level = BalanceLevel.parse(config.get("automatic_balance", "off"))
-        val needsHook = level != null || showAlphabetIndex || compact || lineIcons || rightGap || showBarProgress ||
-            shuffle || smooth || seekLyrics || showBarLyrics || textMode != PlayerBarTextMode.Native || showDevices || copyFormats || showSmtcLyrics ||
-            awake || checkUpdates || formats.extensions.isNotEmpty()
-        val canHook = !needsHook || WorkshopApi.manager.isPermissionGranted(PluginPermission.CLASS_TRANSFORM)
-        configureBalance(if (canHook) level else null)
-        configureSmtcLyrics(showSmtcLyrics && canHook)
-        configurePluginUpdates(checkUpdates && canHook)
-        if (canHook) configureAudio(formats) else removeAudio()
+        configureBalance(level?.takeIf { permission.value })
+        smtcLyrics.configure(hookEnabled("smtc_lyrics"))
+        pluginUpdates.configure(pluginContext.spwChannel == Channel.MS && hookEnabled("check_plugin_updates"))
+        configureAudio(AudioFormats(hookEnabled("extra_audio"), hookEnabled("audio_containers")))
         startup.configure(config.get("windows_startup", false), config.get("startup_skip_steam", false))
         val offerPlayer = config.get("windows_open_with", false)
         openWith.configure(if (offerPlayer) WindowsOpenWith.extensions(audio?.formats) else emptySet())
-        if (!canHook) {
-            removeAlphabetIndex()
-            removeLyricsCopy()
-            removeKeepAwake()
-            removePlayerBar()
-            removePlayerBarText()
-            removeShuffleQueue()
-            removeSmoothProgress()
-            removeSeekPreviewLyrics()
-            removeVolumeDevices()
-            removeSidebar()
+
+        keepAwake.configure(hookEnabled("player_keep_awake"))
+        alphabetIndex.configure(hookEnabled("alphabet_index"))
+        val textMode = PlayerBarTextMode.select(
+            marquee = hookEnabled("player_bar_marquee"),
+            expand = hookEnabled("player_bar_expand")
+        )
+        configurePlayerBar(
+            hookEnabled("player_bar_right_gap"),
+            hookEnabled("player_bar_progress"),
+            textMode == PlayerBarTextMode.Marquee
+        )
+        configurePlayerBarText(textMode, hookEnabled("player_bar_lyrics"))
+        shuffleQueue.configure(hookEnabled("show_shuffle_order"))
+        smoothProgress.configure(hookEnabled("smooth_progress"))
+        seekPreviewLyrics.configure(hookEnabled("seek_preview_lyrics"))
+        volumeDevices.configure(hookEnabled("volume_output_devices"))
+        lyricsCopy.configure(hookEnabled("lyrics_copy_formats"))
+        configureSidebar(hookEnabled("compact_sidebar"), hookEnabled("sidebar_line_icons"), starting)
+        if (permission.isInitialized() && !permission.value) {
             warn("请授予 Salt Enhancement 的 Hook 权限，然后重新启用插件。")
-            return
-        }
-        configureKeepAwake(awake)
-        configureAlphabetIndex(showAlphabetIndex)
-        configurePlayerBar(rightGap, showBarProgress, textMode == PlayerBarTextMode.Marquee)
-        configurePlayerBarText(textMode, showBarLyrics)
-        configureShuffleQueue(shuffle)
-        configureSmoothProgress(smooth)
-        configureSeekPreviewLyrics(seekLyrics)
-        configureVolumeDevices(showDevices)
-        configureLyricsCopy(copyFormats)
-        configureSidebar(compact, lineIcons, starting)
-    }
-
-    private fun configureSmtcLyrics(enabled: Boolean) {
-        if (!enabled) {
-            smtcLyrics?.close()
-            smtcLyrics = null
-            return
-        }
-        if (smtcLyrics != null) return
-        try {
-            smtcLyrics = SmtcLyrics(::warn)
-        } catch (failure: Exception) {
-            reportUnavailable("SMTC 歌词", failure)
-        } catch (failure: LinkageError) {
-            reportUnavailable("SMTC 歌词", failure)
         }
     }
 
-    private fun configurePluginUpdates(enabled: Boolean) {
-        if (!enabled) {
-            pluginUpdates?.close()
-            pluginUpdates = null
-            return
+    private inner class FeatureSwitch(
+        private val name: String,
+        private val start: () -> AutoCloseable
+    ) : AutoCloseable {
+        private var active: AutoCloseable? = null
+
+        fun configure(enabled: Boolean) {
+            if (!enabled) return close()
+            if (active == null) tryEnable(name) { active = start() }
         }
-        if (pluginUpdates != null) return
-        try {
-            pluginUpdates = PluginUpdatePrompt(::warn).apply { show() }
-        } catch (failure: Exception) {
-            reportUnavailable("插件更新提醒", failure)
-        } catch (failure: LinkageError) {
-            reportUnavailable("插件更新提醒", failure)
+
+        override fun close() {
+            active?.close()
+            active = null
         }
     }
 
@@ -192,12 +177,8 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             return
         }
         if (positionMemory != null) return
-        try {
+        tryEnable("播放位置记忆") {
             positionMemory = PlaybackPositionMemory(manager.getConfig("playback-position.json"), starting, ::warn)
-        } catch (failure: Exception) {
-            reportUnavailable("播放位置记忆", failure)
-        } catch (failure: LinkageError) {
-            reportUnavailable("播放位置记忆", failure)
         }
     }
 
@@ -208,12 +189,8 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             return
         }
         if (volumeMemory != null) return
-        try {
+        tryEnable("输出设备音量记忆") {
             volumeMemory = DeviceVolumeMemory(manager.getConfig("device-volumes.json"), ::warn)
-        } catch (failure: Exception) {
-            reportUnavailable("输出设备音量记忆", failure)
-        } catch (failure: LinkageError) {
-            reportUnavailable("输出设备音量记忆", failure)
         }
     }
 
@@ -223,13 +200,9 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             balance = null
             return
         }
-        try {
+        tryEnable("自动测量平衡增益") {
             val current = balance ?: AutomaticBalance().also { balance = it }
             current.configure(level)
-        } catch (failure: Exception) {
-            reportUnavailable("自动测量平衡增益", failure)
-        } catch (failure: LinkageError) {
-            reportUnavailable("自动测量平衡增益", failure)
         }
     }
 
@@ -238,14 +211,10 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             removeAudio()
             return
         }
-        try {
+        tryEnable("扩展音频格式") {
             val current = audio ?: AudioImport().also { it.install(WorkshopApi.hookRegistrar) }
             current.formats = formats
             audio = current
-        } catch (failure: Exception) {
-            reportUnavailable("扩展音频格式", failure)
-        } catch (failure: LinkageError) {
-            reportUnavailable("扩展音频格式", failure)
         }
     }
 
@@ -254,31 +223,12 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         audio = null
     }
 
-    private fun configureAlphabetIndex(enabled: Boolean) {
-        if (!enabled) return removeAlphabetIndex()
-        if (alphabetIndex != null) return
-        try {
-            alphabetIndex = AlphabetIndex.resolve(WorkshopApi::class.java).also {
-                it.install(WorkshopApi.hookRegistrar)
-            }
-        } catch (failure: Exception) {
-            reportUnavailable("字母索引", failure)
-        } catch (failure: LinkageError) {
-            reportUnavailable("字母索引", failure)
-        }
-    }
-
-    private fun removeAlphabetIndex() {
-        alphabetIndex?.close()
-        alphabetIndex = null
-    }
-
     private fun configurePlayerBar(clickToOpen: Boolean, showProgress: Boolean, marquee: Boolean) {
         if (!clickToOpen && !showProgress) {
             removePlayerBar()
             return
         }
-        try {
+        tryEnable("播放条右侧区域") {
             val current = playerBar ?: PlayerBarGap.resolve(WorkshopApi::class.java).also {
                 it.install(WorkshopApi.hookRegistrar)
             }
@@ -286,10 +236,6 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             current.showProgress = showProgress
             current.marquee = marquee
             playerBar = current
-        } catch (failure: Exception) {
-            reportUnavailable("播放条右侧区域", failure)
-        } catch (failure: LinkageError) {
-            reportUnavailable("播放条右侧区域", failure)
         }
     }
 
@@ -300,15 +246,11 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
 
     private fun configurePlayerBarText(mode: PlayerBarTextMode, lyrics: Boolean) {
         if (mode == PlayerBarTextMode.Native && !lyrics) return removePlayerBarText()
-        try {
+        tryEnable("迷你播放条歌曲信息") {
             val current = playerBarText ?: PlayerBarText(mode).also { it.install(WorkshopApi.hookRegistrar) }
             current.mode = mode
             current.showLyrics = lyrics
             playerBarText = current
-        } catch (failure: Exception) {
-            reportUnavailable("迷你播放条歌曲信息", failure)
-        } catch (failure: LinkageError) {
-            reportUnavailable("迷你播放条歌曲信息", failure)
         }
     }
 
@@ -317,124 +259,24 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         playerBarText = null
     }
 
-    private fun configureShuffleQueue(enabled: Boolean) {
-        if (!enabled) return removeShuffleQueue()
-        if (shuffleQueue != null) return
-        try {
-            shuffleQueue = ShuffleQueue().also { it.install(WorkshopApi.hookRegistrar) }
-        } catch (failure: Exception) {
-            reportUnavailable("显示随机播放顺序", failure)
-        } catch (failure: LinkageError) {
-            reportUnavailable("显示随机播放顺序", failure)
-        }
-    }
-
-    private fun removeShuffleQueue() {
-        shuffleQueue?.close()
-        shuffleQueue = null
-    }
-
-    private fun configureSmoothProgress(enabled: Boolean) {
-        if (!enabled) return removeSmoothProgress()
-        if (smoothProgress != null) return
-        try {
-            smoothProgress = SmoothProgress().also { it.install(WorkshopApi.hookRegistrar) }
-        } catch (failure: Exception) {
-            reportUnavailable("进度条平滑移动", failure)
-        } catch (failure: LinkageError) {
-            reportUnavailable("进度条平滑移动", failure)
-        }
-    }
-
-    private fun removeSmoothProgress() {
-        smoothProgress?.close()
-        smoothProgress = null
-    }
-
-    private fun configureSeekPreviewLyrics(enabled: Boolean) {
-        if (!enabled) return removeSeekPreviewLyrics()
-        if (seekPreviewLyrics != null) return
-        try {
-            seekPreviewLyrics = SeekPreviewLyrics.resolve(WorkshopApi::class.java).also {
-                it.install(WorkshopApi.hookRegistrar)
-            }
-        } catch (failure: Exception) {
-            reportUnavailable("进度条预览歌词", failure)
-        } catch (failure: LinkageError) {
-            reportUnavailable("进度条预览歌词", failure)
-        }
-    }
-
-    private fun removeSeekPreviewLyrics() {
-        seekPreviewLyrics?.close()
-        seekPreviewLyrics = null
-    }
-
-    private fun configureVolumeDevices(enabled: Boolean) {
-        if (!enabled) return removeVolumeDevices()
-        if (volumeDevices != null) return
-        try {
-            volumeDevices = VolumeDevicePicker.resolve(WorkshopApi::class.java).also {
-                it.install(WorkshopApi.hookRegistrar)
-            }
-        } catch (failure: Exception) {
-            reportUnavailable("音量弹窗输出设备选择", failure)
-        } catch (failure: LinkageError) {
-            reportUnavailable("音量弹窗输出设备选择", failure)
-        }
-    }
-
-    private fun removeVolumeDevices() {
-        volumeDevices?.close()
-        volumeDevices = null
-    }
-
-    private fun configureLyricsCopy(enabled: Boolean) {
-        if (!enabled) return removeLyricsCopy()
-        if (lyricsCopy != null) return
-        try {
-            lyricsCopy = LyricsCopyMenu(::warn).also { it.install(WorkshopApi.hookRegistrar) }
-        } catch (failure: Exception) {
-            reportUnavailable("更多歌词复制格式", failure)
-        } catch (failure: LinkageError) {
-            reportUnavailable("更多歌词复制格式", failure)
-        }
-    }
-
-    private fun removeLyricsCopy() {
-        lyricsCopy?.close()
-        lyricsCopy = null
-    }
-
-    private fun configureKeepAwake(enabled: Boolean) {
-        if (!enabled) return removeKeepAwake()
-        if (keepAwake != null) return
-        try {
-            keepAwake = PlayerKeepAwake(::warn).also { it.install(WorkshopApi.hookRegistrar) }
-        } catch (failure: Exception) {
-            reportUnavailable("播放页常亮", failure)
-        } catch (failure: LinkageError) {
-            reportUnavailable("播放页常亮", failure)
-        }
-    }
-
-    private fun removeKeepAwake() {
-        keepAwake?.close()
-        keepAwake = null
-    }
-
     private fun configureSidebar(compact: Boolean, lineIcons: Boolean, starting: Boolean) {
         if (!compact && !lineIcons) {
             removeSidebar()
             return
         }
-        try {
+        tryEnable("侧栏增强") {
             val current = sidebar ?: SidebarEnhancements(WorkshopApi.hookRegistrar).also { sidebar = it }
             current.configure(compact, lineIcons, starting)
+        }
+    }
+
+    private inline fun tryEnable(feature: String, action: () -> Unit) {
+        try {
+            action()
         } catch (failure: Exception) {
-            reportUnavailable("侧栏增强", failure)
+            reportUnavailable(feature, failure)
         } catch (failure: LinkageError) {
-            reportUnavailable("侧栏增强", failure)
+            reportUnavailable(feature, failure)
         }
     }
 
@@ -464,28 +306,28 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             CliSetup.stop(pluginContext)
             cli.close()
             libraryRefresh.close()
-            configureSmtcLyrics(false)
-            configurePluginUpdates(false)
+            smtcLyrics.close()
+            pluginUpdates.close()
             positionMemory?.close()
             positionMemory = null
             volumeMemory?.close()
             volumeMemory = null
             autoCenterCover.close()
-            removeLyricsCopy()
-            removeKeepAwake()
+            lyricsCopy.close()
+            keepAwake.close()
             shortcuts.close()
             startup.stop(updating)
             openWith.stop(updating)
             smtc.stop(updating)
             configureBalance(null)
             removeAudio()
-            removeAlphabetIndex()
+            alphabetIndex.close()
             removePlayerBar()
             removePlayerBarText()
-            removeShuffleQueue()
-            removeSmoothProgress()
-            removeSeekPreviewLyrics()
-            removeVolumeDevices()
+            shuffleQueue.close()
+            smoothProgress.close()
+            seekPreviewLyrics.close()
+            volumeDevices.close()
             removeSidebar()
         }
     }

@@ -123,7 +123,7 @@ hostCheck("identityCheck", "smtc.IdentityChecksKt", "Exercise temporary Windows 
 tasks.test {
     // The integration checks use SPW's own runtime in a separate JVM.
     dependsOn(checkSidebar, checkPlayerBar, checkSeekPreviewLyrics, checkShuffleQueue, checkLyricsCopy, checkAutoCenterCover, checkKeepAwake, checkShortcuts,
-        checkPosition, checkLibraryRefresh, checkSmtc, checkPluginUpdates, checkCli)
+        checkPosition, checkLibraryRefresh, checkAlphabetIndex, checkSmtc, checkPluginUpdates, checkCli)
     enabled = false
 }
 

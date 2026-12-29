@@ -38,12 +38,12 @@ $app = 'D:\SteamLibrary\steamapps\common\Salt Player for Windows\app'
 .\gradlew.bat check "-PspwApp=$app"
 ```
 
-`check` 包含播放条与进度、设备选择与音量记忆、歌词复制、封面居中、播放页常亮、侧栏、快捷键、命令行、播放位置、曲库刷新、插件更新和 SMTC 检查。可将 `check` 换成单项任务，例如 `.\gradlew.bat checkCli "-PspwApp=$app"`。
+查看可用检查请运行 `.\gradlew.bat tasks --group verification`。只检查一项时，可将上面的 `check` 换成任务名，例如 `checkAlphabetIndex`。下表中 `checkCli` 随 `check` 执行，另外两项需单独运行。
 
 | 任务 | 运行条件与检查范围 |
 | --- | --- |
 | `checkCli` | 在临时目录和独立的当前用户注册表测试项中验证安装、更新和卸载按钮。另用真实客户端和独立测试管道检查别称、参数、JSON 输出、权限和插件启停。曲库和播放操作使用模拟数据 |
-| `checkAudio` | 单独运行。验证音频 Hook、解码和纯音频筛选。需在 PATH 中提供 FFmpeg，测试会在系统临时目录生成样本并输出目录路径 |
-| `identityCheck` | 单独运行。验证开机自启动、「打开方式」「发送到」和 SMTC 修复的注册与撤回。使用随机文件后缀、临时目录和独立的当前用户注册表测试项，保留现有音频关联和快捷方式 |
+| `checkAudio` | 验证音频 Hook、解码、纯音频筛选和响度测量。需在 PATH 中提供 FFmpeg，测试会在系统临时目录生成样本并输出目录路径 |
+| `identityCheck` | 验证开机自启动、「打开方式」「发送到」和 SMTC 修复的注册与撤回。使用随机文件后缀、临时目录和独立的当前用户注册表测试项，保留现有音频关联和快捷方式 |
 
 涉及实际窗口、音频设备或播放队列的改动，还可将构建出的 `.spmod` 导入 SPW，开启对应功能并检查实际效果，再关闭功能确认行为恢复。反馈问题时，请附上 SPW 版本、发行渠道、相关开关、复现步骤和预期结果。
