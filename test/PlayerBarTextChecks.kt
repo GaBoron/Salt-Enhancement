@@ -21,7 +21,6 @@ import com.xuncorp.spw.workshop.api.WorkshopApi
 import dev.gaboron.enhancement.ui.DesktopUi
 import dev.gaboron.enhancement.ui.TestNavigation
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import org.jetbrains.skia.Bitmap
 import kotlin.math.roundToInt
 
@@ -41,15 +40,7 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
     )
     val geometry = with(ui) { marked("rememberMiniPlayerCapsuleGeometry").target().returnType }
         .constructors.single().newInstance(1f, false, 0f, 0.toByte())
-    val documents = MutableStateFlow<Any?>(null)
-    var failBinding = false
-    val text = PlayerBarText(PlayerBarTextMode.Native) {
-        if (failBinding) {
-            failBinding = false
-            error("Simulated transient lyric binding failure")
-        }
-        documents
-    }
+    val text = PlayerBarText(PlayerBarTextMode.Native)
     var alpha by mutableFloatStateOf(1f)
     var barWidth by mutableIntStateOf(800)
     val long = "All The Times (Mandarin Version) - A Long Title"
@@ -97,51 +88,6 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
         }
     }
     try {
-        checkPlayerBarLyrics(
-            text, documents,
-            expanded = { currentSheet = if (it) expandedSheet else sheet },
-            frame = { frame() },
-            retry = { original, expected ->
-                text.showLyrics = false
-                repeat(4) { advance() }
-                failBinding = true
-                text.showLyrics = true
-                repeat(4) { advance() }
-                check(!failBinding && frame() == original)
-                delay(350)
-                repeat(6) { advance() }
-                check(frame() == expected)
-            },
-            hover = { expected ->
-                if (scale == 1f) {
-                    scene.sendPointerEvent(PointerEventType.Move, Offset(100f, 20f))
-                    advance()
-                    delay(1100)
-                    repeat(24) { check(frame().title == expected.title) }
-                    check(frame().artist != expected.artist)
-                    scene.sendPointerEvent(PointerEventType.Move, Offset(400f, 20f))
-                    repeat(24) { check(frame().title == expected.title) }
-                    check(frame() == expected)
-                }
-            },
-            checkExpandedLine = { shorten ->
-                alpha = 0f
-                repeat(15) { advance(32) }
-                val wide = frame(expanded = true)
-                check(wide.title.maxOf { it % width } > 350 * scale)
-                shorten()
-                check(frame(expanded = true) == wide)
-                barWidth = 620
-                repeat(4) { frame(expanded = true) }
-                barWidth = 800
-                // Any outgoing text over the controls would fail frame's bounds check.
-                alpha = 1f
-                repeat(12) { frame() }
-            }
-        ) {
-            repeat(12) { advance(100) }
-            frame()
-        }
         text.mode = PlayerBarTextMode.select(marquee = true, expand = false)
         loadTrack(long, "short")
         repeat(3) { advance() }
@@ -240,20 +186,13 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
         repeat(3) { frame(expanded = true) }
         val narrow = frame(expanded = true)
         check(rightEdge(narrow.title) > 590 && rightEdge(narrow.artist) > 590)
-        // Verify expanded playback bar title marquee (with and without showLyrics).
+        // Verify expanded playback bar title marquee.
         currentSheet = expandedSheet
         text.mode = PlayerBarTextMode.select(marquee = true, expand = false)
         repeat(12) { advance(100) }
         val expandedStart = frame()
         check(frame(500) == expandedStart) { "Expanded title scrolled before initial delay" }
         check(frame(1500).title != expandedStart.title) { "Expanded title did not scroll when marquee was enabled" }
-
-        text.showLyrics = true
-        repeat(3) { advance() }
-        check(documents.subscriptionCount.value == 0) { "Lyrics subscribed while playback page was expanded" }
-        val expandedWithLyrics = frame()
-        check(frame(1500).title != expandedWithLyrics.title) { "Expanded title stopped scrolling when lyrics setting was enabled" }
-        text.showLyrics = false
 
         text.mode = PlayerBarTextMode.select(marquee = false, expand = false)
         repeat(3) { advance() }

@@ -62,7 +62,6 @@ fun main() = runBlocking {
         checkPlayerBarText(navigation, menuViewModelOwner(), scale = 1f)
         checkPlayerBarText(navigation, menuViewModelOwner(), scale = 1.25f)
         checkBarGapSetting()
-        checkBarLyricsSetting()
     } finally {
         collector.cancel()
     }

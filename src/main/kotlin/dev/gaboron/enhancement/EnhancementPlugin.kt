@@ -135,7 +135,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             hookEnabled("player_bar_progress"),
             textMode == PlayerBarTextMode.Marquee
         )
-        configurePlayerBarText(textMode, hookEnabled("player_bar_lyrics"))
+        configurePlayerBarText(textMode)
         shuffleQueue.configure(hookEnabled("show_shuffle_order"))
         smoothProgress.configure(hookEnabled("smooth_progress"))
         seekPreviewLyrics.configure(hookEnabled("seek_preview_lyrics"))
@@ -244,12 +244,11 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         playerBar = null
     }
 
-    private fun configurePlayerBarText(mode: PlayerBarTextMode, lyrics: Boolean) {
-        if (mode == PlayerBarTextMode.Native && !lyrics) return removePlayerBarText()
+    private fun configurePlayerBarText(mode: PlayerBarTextMode) {
+        if (mode == PlayerBarTextMode.Native) return removePlayerBarText()
         tryEnable("迷你播放条歌曲信息") {
             val current = playerBarText ?: PlayerBarText(mode).also { it.install(WorkshopApi.hookRegistrar) }
             current.mode = mode
-            current.showLyrics = lyrics
             playerBarText = current
         }
     }
