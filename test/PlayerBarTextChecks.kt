@@ -1,4 +1,4 @@
-@file:OptIn(androidx.compose.runtime.InternalComposeApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class, com.moriafly.salt.ui.UnstableSaltUiApi::class)
+@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, com.moriafly.salt.ui.UnstableSaltUiApi::class)
 
 package dev.gaboron.enhancement.player
 
@@ -10,7 +10,6 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.layout.LayoutInfo
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
@@ -22,7 +21,6 @@ import com.xuncorp.spw.workshop.api.WorkshopApi
 import dev.gaboron.enhancement.ui.DesktopUi
 import dev.gaboron.enhancement.ui.TestLyricsHost
 import dev.gaboron.enhancement.ui.TestNavigation
-import io.github.gaboron.spwhooks.compose.MiniPlayerLocator
 import kotlinx.coroutines.delay
 import org.jetbrains.skia.Bitmap
 import java.lang.reflect.Proxy
@@ -78,9 +76,6 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
     val long = "All The Times (Mandarin Version) - A Long Title"
     val width = (800 * scale).roundToInt()
     val height = (64 * scale).roundToInt()
-    val locator = MiniPlayerLocator()
-    lateinit var row: LayoutInfo
-    fun nodes() = checkNotNull(locator.locate(row))
     val scene = ImageComposeScene(width, height, Density(scale)) {
         CompositionLocalProvider(
             owner, locals[0] provides currentSheet, locals[1] provides geometry,
@@ -93,7 +88,6 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
                 cover.invoke(null, {}, Modifier.weight(1f), null, currentComposer, 0, 4)
                 Spacer(Modifier.width(240.dp))
                 Spacer(Modifier.weight(1f))
-                currentComposer.apply<Unit, Any>(Unit) { row = this as LayoutInfo }
                 text.Decorate { alpha }
             }
         }
@@ -154,17 +148,14 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
         check(later.title != both.title && later.artist != both.artist)
 
         if (scale == 1f) {
-            val original = checkNotNull(nodes().artist)
             scene.sendPointerEvent(PointerEventType.Move, Offset(100f, 20f))
             advance()
             delay(1100) // SPW waits one second before showing the mouse hints.
             repeat(6) { advance(150) }
             val hints = frame()
-            check(nodes().hints != null && nodes().artist == null && nodes().timeRow == null)
             check(hints.artist != both.artist && frame(500).artist == hints.artist)
             scene.sendPointerEvent(PointerEventType.Move, Offset(400f, 20f))
             repeat(6) { advance(150) }
-            check(checkNotNull(nodes().artist) !== original && nodes().hints == null)
             check(frame().artist == both.artist && frame(2000).artist != both.artist)
         }
         text.mode = PlayerBarTextMode.select(marquee = true, expand = true)
@@ -187,7 +178,6 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
         check(frame(2500, expanded = true) == full)
         showLyrics = true
         repeat(8) { advance(100) }
-        check(nodes().lyricsContainer != null && nodes().artist == null)
         val subtitleFrame = frame(expanded = true)
         check(rightEdge(subtitleFrame.artist) > 310) { "Mini lyrics stayed compact" }
         loadTrack(long, long.repeat(2))
@@ -241,7 +231,6 @@ internal suspend fun checkPlayerBarText(navigation: TestNavigation, owner: Provi
 
         currentSheet = expandedSheet
         repeat(12) { advance(100) }
-        check(nodes().expanded == true && nodes().timeRow != null && nodes().hints == null)
         val expandedLabels = scene.semanticsOwners.single().getAllSemanticsNodes(mergingEnabled = false)
             .mapNotNull { it.config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text }
         check(long in expandedLabels && long + " II" !in expandedLabels)

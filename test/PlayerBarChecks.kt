@@ -345,12 +345,8 @@ private suspend fun checkExpandedBarBothLinesMarquee() {
                 Column(Modifier.fillMaxWidth()) {
                     com.moriafly.salt.ui.Text(longTitle, maxLines = 1)
                     Spacer(Modifier.height(2.dp))
-                    Box(Modifier.fillMaxWidth()) {
-                        Box {
-                            timeSite.method.invoke(null, Modifier, currentComposer, 0, 1)
-                            gap.ExpandedArtist()
-                        }
-                    }
+                    timeSite.method.invoke(null, Modifier, currentComposer, 0, 1)
+                    gap.ExpandedArtist()
                 }
             }
             text.Decorate { 1f }
@@ -379,9 +375,9 @@ private suspend fun checkExpandedBarBothLinesMarquee() {
         check(start.title.isNotEmpty() && start.artist.isNotEmpty())
         check(renderSplit(500) == start) { "Expanded title or artist scrolled before initial delay" }
         val moved = renderSplit(1500)
-        check(moved.title != start.title) { "Expanded title did not scroll with animated Expand column" }
-        check(moved.artist != start.artist) { "Expanded artist did not scroll with animated Expand column" }
-        println("Expanded bar animated column title and artist simultaneous marquee passed")
+        check(moved.title != start.title) { "Expanded title did not scroll with 4-child Expand column" }
+        check(moved.artist != start.artist) { "Expanded artist did not scroll with 4-child Expand column" }
+        println("Expanded bar 4-child column title and artist simultaneous marquee passed")
     } finally {
         text.close()
         gap.close()
