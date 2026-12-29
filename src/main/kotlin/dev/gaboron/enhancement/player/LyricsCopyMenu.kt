@@ -7,18 +7,15 @@ package dev.gaboron.enhancement.player
 
 import com.moriafly.salt.ui.Text
 import com.moriafly.salt.ui.popup.PopupMenuScope
-import com.xuncorp.spw.workshop.api.PlaybackExtensionPoint.LyricsLine
 import com.xuncorp.spw.workshop.api.WorkshopApi
 import com.xuncorp.spw.workshop.api.hook.HookRegistrar
-import dev.gaboron.enhancement.ui.DesktopUi
 import java.awt.Toolkit
 import java.awt.datatransfer.Clipboard
 import java.awt.datatransfer.StringSelection
-import java.lang.reflect.Method
 
 internal class LyricsCopyMenu(
     private val warn: (String) -> Unit,
-    private val lyrics: () -> List<LyricsLine> = { WorkshopApi.playback.getLyricsLines() },
+    private val lyrics: () -> ExportLyrics = { exportLyrics(WorkshopApi.playback.getLyricsLines()) },
     private val clipboard: () -> Clipboard = { Toolkit.getDefaultToolkit().systemClipboard },
 ) : AutoCloseable {
     private var hook: AutoCloseable? = null
@@ -35,23 +32,23 @@ internal class LyricsCopyMenu(
     }
 
     internal fun appendFormats(scope: PopupMenuScope, canCopy: Boolean) {
-        val lines = if (canCopy) lyrics() else emptyList()
-        val enabled = lines.any { it.hasText() }
+        val snapshot = if (canCopy) lyrics() else ExportLyrics(null, emptyList())
+        val enabled = snapshot.lines.any { it.hasText() }
         for (format in LyricsCopyFormat.entries) {
             scope.item(
                 text = { Text(format.label) },
                 enabled = enabled,
-                onClick = { if (!closed && enabled) copy(format, lines) }
+                onClick = { if (!closed && enabled) copy(format, snapshot) }
             )
         }
     }
 
-    private fun copy(format: LyricsCopyFormat, lines: List<LyricsLine>) {
+    private fun copy(format: LyricsCopyFormat, snapshot: ExportLyrics) {
         try {
-            val text = format.encode(lines)
+            val text = format.encode(snapshot.lines)
             // The submenu can outlive the song or a reload of its lyrics.
             if (closed) return
-            if (text.isBlank() || lyrics() != lines) {
+            if (text.isBlank() || lyrics() != snapshot) {
                 warn("歌词已变化，请重新打开「更多歌词操作」。")
                 return
             }

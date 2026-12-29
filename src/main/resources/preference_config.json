@@ -173,7 +173,7 @@
           "type": "switch",
           "key": "lyrics_copy_formats",
           "title": "提供更多歌词复制格式",
-          "summary": "在播放控件的「… → 更多歌词操作」中增加纯文本、LRC、增强 LRC 和 TTML，保留原有的 SPL 选项。需要 Hook 权限。",
+          "summary": "在播放控件的「… → 更多歌词操作」中增加 LRC、增强 LRC 和 TTML，纯文本和 SPL 由 SPW 提供。需要 Hook 权限。",
           "default_value": false
         },
         {

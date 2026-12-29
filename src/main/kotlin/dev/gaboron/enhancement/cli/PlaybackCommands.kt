@@ -5,6 +5,8 @@ package dev.gaboron.enhancement.cli
 import io.github.gaboron.spwhooks.playback.PlaybackWindow
 import com.xuncorp.spw.workshop.api.WorkshopApi
 import dev.gaboron.enhancement.player.LyricsCopyFormat
+import dev.gaboron.enhancement.player.exportLyrics
+import dev.gaboron.enhancement.player.plainLyrics
 import dev.gaboron.enhancement.player.PlaybackProgress
 import dev.gaboron.enhancement.player.PlaybackSpeed
 import dev.gaboron.enhancement.player.PlayerVolume
@@ -114,18 +116,20 @@ internal class PlaybackCommands {
         val active = lines.filter {
             it.startTime == start && (it.endTime <= start || position < it.endTime)
         }
-        return LyricsCopyFormat.TEXT.encode(active).ifBlank { throw CliFailure("当前没有歌词。") }
+        return plainLyrics(active).ifBlank { throw CliFailure("当前没有歌词。") }
     }
 
     private fun lyrics(argument: String): String {
         val format = when (argument.lowercase()) {
-            "", "text", "txt" -> LyricsCopyFormat.TEXT
+            "", "text", "txt" -> null
             "lrc" -> LyricsCopyFormat.LRC
             "elrc" -> LyricsCopyFormat.ENHANCED_LRC
             "ttml" -> LyricsCopyFormat.TTML
             else -> invalid("歌词格式可选 text、lrc、elrc 或 ttml。")
         }
-        return format.encode(playback.getLyricsLines()).ifBlank { throw CliFailure("当前歌曲没有歌词。") }
+        val lines = playback.getLyricsLines()
+        val output = format?.encode(exportLyrics(lines).lines) ?: plainLyrics(lines)
+        return output.ifBlank { throw CliFailure("当前歌曲没有歌词。") }
     }
 }
 

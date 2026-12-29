@@ -1,33 +1,31 @@
 package dev.gaboron.enhancement.player
 
-import com.xuncorp.spw.workshop.api.PlaybackExtensionPoint.LyricsLine
+import io.github.gaboron.spwhooks.lyrics.LyricRole
+import io.github.gaboron.spwhooks.lyrics.LyricSegment
 import java.io.StringWriter
 import javax.xml.XMLConstants
 import javax.xml.stream.XMLOutputFactory
 import javax.xml.stream.XMLStreamWriter
 
-internal fun LyricsLine.hasText() = pureMainText.isNotBlank() || !pureSubText.isNullOrBlank()
-
 internal enum class LyricsCopyFormat(val label: String) {
-    TEXT("复制为纯文本"),
     LRC("复制为 LRC"),
     ENHANCED_LRC("复制为增强 LRC"),
     TTML("复制为 TTML");
 
-    fun encode(lines: List<LyricsLine>): String {
+    fun encode(lines: List<ExportLine>): String {
         val rows = lines.filter { it.hasText() }
         if (rows.isEmpty()) return ""
         if (this == TTML) return ttml(rows)
-        val timed = this != TEXT
-        val wordTiming = this == ENHANCED_LRC
+        val voices = rows.flatMap { it.flatten() }.filter { it.text.isNotBlank() }
+        val duet = voices.mapNotNull { it.agent }.distinct().size > 1
         return buildList {
-            for (line in rows) {
-                val prefix = if (timed) "[${timestamp(line.startTime)}]" else ""
-                if (line.pureMainText.isNotBlank()) {
-                    val main = if (wordTiming) enhanced(line) else line.pureMainText
-                    add(prefix + main)
+            for (line in voices.sortedBy { it.startTime }) {
+                val singer = if (duet && line.agent != null) "${line.agent}: " else ""
+                val prefix = "[${timestamp(line.startTime)}]$singer"
+                val text = if (this@LyricsCopyFormat == ENHANCED_LRC) enhanced(line) else line.text
+                for (part in text.lineSequence().filter(String::isNotBlank)) {
+                    add(prefix + if (line.role == LyricRole.Background) "($part)" else part)
                 }
-                line.pureSubText.orEmpty().lineSequence().filter(String::isNotBlank).forEach { add(prefix + it) }
             }
         }.joinToString("\n")
     }
@@ -41,27 +39,31 @@ private fun timestamp(ms: Long, hours: Boolean = false): String {
     return "$clock:${(time / 1000 % 60).twoDigits()}.${(time % 1000).toString().padStart(3, '0')}"
 }
 
-// SPW represents a line-timed row as a single cell covering the entire line.
-// Keep the displayed text if the timing data cannot describe it faithfully.
-private fun LyricsLine.timedCells(): List<LyricsLine.Cell> {
-    val cells = lyricsCells
-    if (cells.isEmpty()) return emptyList()
-    val single = cells.singleOrNull()
-    if (single != null && single.startTime == startTime && single.endTime == endTime) return emptyList()
-    var previousEnd = startTime
-    for (cell in cells) {
+private fun List<LyricSegment>.matchesText(value: String, start: Long, end: Long): Boolean {
+    var previousEnd = start
+    for (cell in this) {
         if (cell.startTime < previousEnd || cell.endTime <= cell.startTime ||
-            cell.endTime > endTime || cell.text.isEmpty()
-        ) return emptyList()
+            (end > start && cell.endTime > end) || cell.text.isEmpty()
+        ) return false
         previousEnd = cell.endTime
     }
-    return if (cells.joinToString("") { it.text } == pureMainText) cells else emptyList()
+    return isNotEmpty() && joinToString("") { it.text } == value
 }
 
-private fun enhanced(line: LyricsLine): String = buildString {
+private fun ExportLine.timedCells(): List<LyricSegment> {
+    if (!cells.matchesText(text, startTime, endTime)) return emptyList()
+    val timed = cells.flatMap { cell ->
+        if (cell.syllables.matchesText(cell.text, cell.startTime, cell.endTime)) cell.syllables else listOf(cell)
+    }
+    // A single full-length cell represents line timing in SPW.
+    val single = timed.singleOrNull()
+    return if (single?.startTime == startTime && single.endTime == endTime) emptyList() else timed
+}
+
+private fun enhanced(line: ExportLine): String = buildString {
     val cells = line.timedCells()
     if (cells.isEmpty()) {
-        append(line.pureMainText)
+        append(line.text)
         if (line.endTime > line.startTime) append('<').append(timestamp(line.endTime)).append('>')
         return@buildString
     }
@@ -77,41 +79,75 @@ private fun enhanced(line: LyricsLine): String = buildString {
 private const val METADATA = "http://www.w3.org/ns/ttml#metadata"
 private val invalidXml = Regex("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\uD800-\\uDFFF\\uFFFE\\uFFFF]")
 
-private fun ttml(lines: List<LyricsLine>): String {
+private val safeId = Regex("[A-Za-z_][A-Za-z0-9_.-]*")
+
+private fun ttml(lines: List<ExportLine>): String {
     val output = StringWriter()
     val xml = XMLOutputFactory.newDefaultFactory().createXMLStreamWriter(output)
+    val agents = lines.flatMap { it.flatten() }.mapNotNull { it.agent }.distinct()
+    val generated = generateSequence(1) { it + 1 }.map { "v$it" }.filterNot { it in agents }.iterator()
+    val ids = agents.associateWith { name -> if (safeId.matches(name)) name else generated.next() }
     with(xml) {
         writeStartElement("tt")
         writeDefaultNamespace("http://www.w3.org/ns/ttml")
         writeNamespace("ttm", METADATA)
         writeAttribute("xml", XMLConstants.XML_NS_URI, "lang", "")
         writeAttribute("xml", XMLConstants.XML_NS_URI, "space", "preserve")
+        if (ids.isNotEmpty()) {
+            writeStartElement("head")
+            writeStartElement("metadata")
+            for ((name, id) in ids) {
+                writeStartElement("ttm", "agent", METADATA)
+                writeAttribute("xml", XMLConstants.XML_NS_URI, "id", id)
+                writeAttribute("type", "person")
+                writeStartElement("ttm", "name", METADATA)
+                writeCharacters(name.replace(invalidXml, ""))
+                writeEndElement()
+                writeEndElement()
+            }
+            writeEndElement()
+            writeEndElement()
+        }
         writeStartElement("body")
         writeStartElement("div")
         for (line in lines) {
             writeCharacters("\n")
-            startTimed("p", line.startTime, line.endTime)
-            val cells = line.timedCells()
-            if (cells.isEmpty()) writeCharacters(line.pureMainText.replace(invalidXml, ""))
-            for (cell in cells) {
-                startTimed("span", cell.startTime, cell.endTime)
-                writeCharacters(cell.text.replace(invalidXml, ""))
-                writeEndElement()
-            }
-            // The playback API combines translations and pronunciation in one field.
-            line.pureSubText?.takeIf(String::isNotBlank)?.let {
-                writeStartElement("span")
-                writeAttribute("ttm", METADATA, "role", "x-translation")
-                writeCharacters(it.replace(invalidXml, ""))
-                writeEndElement()
-            }
-            writeEndElement()
+            writeLine(line, ids, "p")
         }
         writeCharacters("\n")
         writeEndDocument()
         close()
     }
     return output.toString()
+}
+
+private fun XMLStreamWriter.writeLine(line: ExportLine, ids: Map<String, String>, element: String) {
+    // A parent time interval clips its descendants. Keep the vocal's own interval on a nested span.
+    val start = line.flatten().minOf { it.startTime }
+    val end = line.flatten().maxOf { it.endTime }
+    startTimed(element, start, end)
+    val role = when (line.role) {
+        LyricRole.Translation -> "x-translation"
+        LyricRole.Romanization -> "x-roman"
+        LyricRole.Background -> "x-bg"
+        LyricRole.Unknown -> "x-subtext"
+        LyricRole.Main -> null
+    }
+    if (role != null) writeAttribute("ttm", METADATA, "role", role)
+    line.agent?.let { writeAttribute("ttm", METADATA, "agent", ids.getValue(it)) }
+    line.language?.let { writeAttribute("xml", XMLConstants.XML_NS_URI, "lang", it.replace(invalidXml, "")) }
+    val wrap = (start != line.startTime || end != line.endTime) && line.text.isNotBlank()
+    if (wrap) startTimed("span", line.startTime, line.endTime)
+    val cells = line.timedCells()
+    if (cells.isEmpty()) writeCharacters(line.text.replace(invalidXml, ""))
+    for (cell in cells) {
+        startTimed("span", cell.startTime, cell.endTime)
+        writeCharacters(cell.text.replace(invalidXml, ""))
+        writeEndElement()
+    }
+    if (wrap) writeEndElement()
+    for (child in line.children) writeLine(child, ids, "span")
+    writeEndElement()
 }
 
 private fun XMLStreamWriter.startTimed(name: String, start: Long, end: Long) {
