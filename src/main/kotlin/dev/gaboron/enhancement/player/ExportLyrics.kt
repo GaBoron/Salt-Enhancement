@@ -19,9 +19,9 @@ internal data class ExportLine(
 ) {
     fun hasText(): Boolean = text.isNotBlank() || children.any { it.hasText() }
 
-    fun flatten(): Sequence<ExportLine> = sequence {
-        yield(this@ExportLine)
-        children.forEach { yieldAll(it.flatten()) }
+    fun visit(action: (ExportLine) -> Unit) {
+        action(this)
+        for (child in children) child.visit(action)
     }
 }
 

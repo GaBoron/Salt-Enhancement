@@ -90,6 +90,7 @@ fun main() {
     val mismatched = sample.first().copy(pureMainText = "不同正文", pureSubText = null)
     check(LyricsCopyFormat.ENHANCED_LRC.encode(exportLyrics(listOf(mismatched)).lines) == "[00:01.200]不同正文<00:02.200>")
     checkStructuredLyrics()
+    checkExportBoundaries()
     println("Checked Workshop hook, native SPL action, copy formats, stale lyrics and disabled actions")
 }
 
@@ -165,4 +166,24 @@ private fun checkStructuredLyrics() {
     check(roles.first().getAttribute("xml:lang") == "zh-Hans")
     check((roles[1].lastChild as Element).getAttribute("begin") == "00:00:00.400")
     check(roles[2].getAttribute("ttm:agent") == "v2" && roles.last().parentNode == roles[2])
+}
+
+private fun checkExportBoundaries() {
+    val start = 6_000_005L
+    val line = ExportLine(start, start + 400, "abcd", listOf(
+        LyricSegment(start, start + 100, "a"),
+        LyricSegment(start + 100, start + 300, "bc", listOf(
+            LyricSegment(start + 100, start + 200, "b"),
+            LyricSegment(start + 200, start + 300, "c"),
+        )),
+        LyricSegment(start + 300, start + 400, "d"),
+    ))
+    val enhanced = LyricsCopyFormat.ENHANCED_LRC
+    check(enhanced.encode(listOf(line)) ==
+        "[100:00.005]<100:00.005>a<100:00.105>b<100:00.205>c<100:00.305>d<100:00.405>")
+    check(enhanced.encode(listOf(line.copy(text = "abcde"))) == "[100:00.005]abcde<100:00.405>")
+    val multiline = ExportLine(-1, 9, "x\r\n\ny", role = LyricRole.Background)
+    check(enhanced.encode(listOf(multiline)) == "[00:00.000](x)\n[00:00.000](y<00:00.009>)")
+    val xml = LyricsCopyFormat.TTML.encode(listOf(line.copy(text = "a\u0001&🎵")))
+    check("begin=\"01:40:00.005\"" in xml && "a&amp;🎵" in xml)
 }
