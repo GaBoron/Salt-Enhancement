@@ -6,7 +6,7 @@ import com.sun.jna.WString
 import com.xuncorp.spw.workshop.api.WorkshopApi
 import dev.gaboron.enhancement.player.PlaybackProgress
 import dev.gaboron.enhancement.player.PlayerLyrics
-import dev.gaboron.enhancement.player.TimedLyricLine
+import dev.gaboron.enhancement.player.LyricTimeline
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,70 +32,49 @@ private const val UNTERMINATED_HOLD_MS = 5_000L
  * - Otherwise keep the most recently finished non-blank line for [POST_LINE_HOLD_MS]
  *   after its end (capped at [UNTERMINATED_HOLD_MS] from start for start-only lines).
  */
-internal fun resolveSmtcLyric(lines: List<TimedLyricLine>, timeMs: Long, playing: Boolean): String? {
-    if (!playing || timeMs < 0L || lines.isEmpty()) return null
-
-    var activeStart = Long.MIN_VALUE
-    var activeText = ""
-    for (index in lines.indices) {
-        val line = lines[index]
-        if (line.startTime > timeMs) break
-        if (line.text.isEmpty()) continue
-        val endTime = effectiveEndTime(lines, index)
-        if (timeMs < endTime &&
-            (line.startTime > activeStart || (line.startTime == activeStart && activeText.isEmpty()))
-        ) {
-            activeStart = line.startTime
-            activeText = line.text
-        }
-    }
-    if (activeText.isNotEmpty()) return activeText
-
+internal fun resolveSmtcLyric(timeline: LyricTimeline, timeMs: Long, playing: Boolean): String? {
+    if (!playing || timeMs < 0L) return null
+    val last = timeline.lastStarted(timeMs)
+    if (last < 0) return null
+    val lines = timeline.lines
+    var groupStart = lines[last].startTime
+    var nextStart = lines.getOrNull(last + 1)?.startTime ?: Long.MAX_VALUE
+    var activeText: String? = null
     var holdEnd = Long.MIN_VALUE
     var holdStart = Long.MIN_VALUE
-    var holdText = ""
-    for (index in lines.indices) {
-        val line = lines[index]
-        if (line.startTime > timeMs) break
+    var holdText: String? = null
+    for (i in last downTo 0) {
+        val line = lines[i]
+        if (line.startTime < groupStart) {
+            if (activeText != null) return activeText
+            nextStart = groupStart
+            groupStart = line.startTime
+        }
+        // Both explicit ends and start-only holds must have expired before we stop.
+        if (groupStart <= timeMs - UNTERMINATED_HOLD_MS &&
+            !timeline.hasEndAfter(i, timeMs - POST_LINE_HOLD_MS)
+        ) break
         if (line.text.isEmpty()) continue
-        val limit = holdUntil(lines, index)
-        if (timeMs < limit &&
-            (limit > holdEnd || (limit == holdEnd && line.startTime > holdStart))
-        ) {
+        val timed = line.endTime > line.startTime
+        val cap = line.startTime + UNTERMINATED_HOLD_MS
+        val end = if (timed) line.endTime else minOf(nextStart, cap)
+        if (timeMs < end) {
+            activeText = line.text
+            continue
+        }
+        val limit = when {
+            timed -> end + POST_LINE_HOLD_MS
+            nextStart < cap -> minOf(nextStart + POST_LINE_HOLD_MS, cap)
+            else -> cap
+        }
+        // Reverse traversal preserves the first row at identical start and hold times.
+        if (timeMs < limit && (limit > holdEnd || (limit == holdEnd && line.startTime >= holdStart))) {
             holdEnd = limit
             holdStart = line.startTime
             holdText = line.text
         }
     }
-    return holdText.takeIf { it.isNotEmpty() }
-}
-
-private fun nextLaterStart(lines: List<TimedLyricLine>, index: Int): Long? {
-    val start = lines[index].startTime
-    for (i in index + 1 until lines.size) {
-        if (lines[i].startTime > start) return lines[i].startTime
-    }
-    return null
-}
-
-private fun effectiveEndTime(lines: List<TimedLyricLine>, index: Int): Long {
-    val line = lines[index]
-    if (line.endTime > line.startTime) return line.endTime
-    val maxEnd = line.startTime + UNTERMINATED_HOLD_MS
-    val nextStart = nextLaterStart(lines, index)
-    return if (nextStart != null) minOf(nextStart, maxEnd) else maxEnd
-}
-
-private fun holdUntil(lines: List<TimedLyricLine>, index: Int): Long {
-    val line = lines[index]
-    if (line.endTime > line.startTime) return line.endTime + POST_LINE_HOLD_MS
-    val maxHold = line.startTime + UNTERMINATED_HOLD_MS
-    val nextStart = nextLaterStart(lines, index)
-    return if (nextStart != null && nextStart < maxHold) {
-        minOf(nextStart + POST_LINE_HOLD_MS, maxHold)
-    } else {
-        maxHold
-    }
+    return activeText ?: holdText
 }
 
 internal class SmtcLyrics(
@@ -126,7 +105,7 @@ internal class SmtcLyrics(
                 val isPlaying = playing()
                 var lastItem: Any? = null
                 var lastDocument: Any? = null
-                var lines: List<TimedLyricLine> = emptyList()
+                var timeline = LyricTimeline(emptyList())
                 var lastSong: String? = null
                 var lastText: String? = null
                 var initialized = false
@@ -135,14 +114,15 @@ internal class SmtcLyrics(
                     val item = media.value
                     val document = content.value
                     if (item !== lastItem || document !== lastDocument) {
-                        lines = item?.let { PlayerLyrics.timedLines(PlayerLyrics.trackId(it), document) }.orEmpty()
+                        val lines = item?.let { PlayerLyrics.timedLines(PlayerLyrics.trackId(it), document) }
+                        timeline = LyricTimeline(lines.orEmpty())
                         lastItem = item
                         lastDocument = document
                     }
                     val song = item?.let(PlayerLyrics::title)
                     val timeMs = (clock.value as? Long) ?: -1L
                     val active = isPlaying.value == true
-                    val text = if (item != null) resolveSmtcLyric(lines, timeMs, active) else null
+                    val text = if (item != null) resolveSmtcLyric(timeline, timeMs, active) else null
                     if (forced || !initialized || song != lastSong || text != lastText) {
                         initialized = true
                         lastSong = song

@@ -1,6 +1,7 @@
 package dev.gaboron.enhancement.smtc
 
 import com.sun.jna.WString
+import dev.gaboron.enhancement.player.LyricTimeline
 import dev.gaboron.enhancement.player.TimedLyricLine
 import dev.gaboron.enhancement.ui.WorkshopUi
 import kotlinx.coroutines.Dispatchers
@@ -58,19 +59,19 @@ private fun managerField(name: String) = mediaUpdate.declaringClass.getDeclaredF
 }
 
 private fun checkSmtcLyricTimeline() {
-    check(resolveSmtcLyric(emptyList(), 1_000, playing = true) == null)
-    check(resolveSmtcLyric(listOf(TimedLyricLine(1_000, 4_000, "A")), -1, playing = true) == null)
-    check(resolveSmtcLyric(listOf(TimedLyricLine(1_000, 4_000, "A")), 2_000, playing = false) == null)
+    check(resolveSmtcLyric(LyricTimeline(emptyList()), 1_000, playing = true) == null)
+    check(resolveSmtcLyric(LyricTimeline(listOf(TimedLyricLine(1_000, 4_000, "A"))), -1, playing = true) == null)
+    check(resolveSmtcLyric(LyricTimeline(listOf(TimedLyricLine(1_000, 4_000, "A"))), 2_000, playing = false) == null)
 
     // Seamless transition, short gap (<= 0.5s), medium gap (1.5s), long gap (6.0s), outro.
-    val timed = listOf(
+    val timed = LyricTimeline(listOf(
         TimedLyricLine(2_000, 4_000, "IntroAfter"),
         TimedLyricLine(4_000, 6_000, "Seamless"),
         TimedLyricLine(6_300, 8_000, "ShortGap"),
         TimedLyricLine(9_500, 11_000, "MediumGap"),
         TimedLyricLine(11_000, 14_000, ""),
         TimedLyricLine(17_000, 19_000, "LongGap"),
-    )
+    ))
     // Intro: stays on title until first line starts.
     check(resolveSmtcLyric(timed, 1_500, true) == null)
     check(resolveSmtcLyric(timed, 1_999, true) == null)
@@ -101,12 +102,12 @@ private fun checkSmtcLyricTimeline() {
     check(resolveSmtcLyric(timed, 20_500, true) == null)
 
     // Start-only lines (endTime <= startTime): 5s hold, or blank cue + 1.5s capped at 5s.
-    val startOnly = listOf(
+    val startOnly = LyricTimeline(listOf(
         TimedLyricLine(1_000, 1_000, "First"),
         TimedLyricLine(12_000, 12_000, "Second"),
         TimedLyricLine(14_000, 14_000, ""),
         TimedLyricLine(22_000, 22_000, "Last"),
-    )
+    ))
     check(resolveSmtcLyric(startOnly, 999, true) == null)
     check(resolveSmtcLyric(startOnly, 1_000, true) == "First")
     check(resolveSmtcLyric(startOnly, 5_999, true) == "First")
@@ -122,14 +123,26 @@ private fun checkSmtcLyricTimeline() {
     check(resolveSmtcLyric(startOnly, 27_000, true) == null)
 
     // Overlapping lines: keep the longer-running line active and in post-line hold.
-    val overlap = listOf(
+    val overlap = LyricTimeline(listOf(
         TimedLyricLine(1_000, 8_000, "Main"),
         TimedLyricLine(4_000, 6_000, "Echo"),
-    )
+    ))
     check(resolveSmtcLyric(overlap, 5_000, true) == "Echo")
     check(resolveSmtcLyric(overlap, 7_000, true) == "Main")
     check(resolveSmtcLyric(overlap, 9_000, true) == "Main")
     check(resolveSmtcLyric(overlap, 9_500, true) == null)
+
+    val ties = LyricTimeline(listOf(
+        TimedLyricLine(0, 12_000, "Main"),
+        TimedLyricLine(8_000, 8_000, "Lead"),
+        TimedLyricLine(8_000, 8_000, "Harmony"),
+        TimedLyricLine(9_000, 9_000, ""),
+        TimedLyricLine(11_000, 12_000, "First"),
+        TimedLyricLine(11_000, 12_000, "Second"),
+    ))
+    check(resolveSmtcLyric(ties, 12_500, true) == "First")
+    check(resolveSmtcLyric(ties, 9_000, true) == "Main")
+    check(resolveSmtcLyric(ties, 8_999, true) == "Lead")
 }
 
 internal fun checkSmtcLyrics() = runBlocking(Dispatchers.Main) {

@@ -48,16 +48,16 @@ fun main() = runBlocking {
 }
 
 private fun checkLyricLookup() {
-    check(findLyricAt(emptyList(), 1_000) == null)
-    check(findLyricAt(listOf(TimedLyricLine(1_000, 4_000, "A")), -1) == null)
-    check(findLyricAt(listOf(TimedLyricLine(1_000, 4_000, "A")), 999) == null)
+    check(findLyricAt(LyricTimeline(emptyList()), 1_000) == null)
+    check(findLyricAt(LyricTimeline(listOf(TimedLyricLine(1_000, 4_000, "A"))), -1) == null)
+    check(findLyricAt(LyricTimeline(listOf(TimedLyricLine(1_000, 4_000, "A"))), 999) == null)
 
-    val timed = listOf(
+    val timed = LyricTimeline(listOf(
         TimedLyricLine(1_000, 4_000, "First"),
         TimedLyricLine(4_000, 7_000, "Second"),
         TimedLyricLine(7_000, 10_000, ""),
         TimedLyricLine(12_000, 15_000, "Third"),
-    )
+    ))
     check(findLyricAt(timed, 1_000) == "First")
     check(findLyricAt(timed, 3_999) == "First")
     check(findLyricAt(timed, 4_000) == "Second")
@@ -66,34 +66,44 @@ private fun checkLyricLookup() {
     check(findLyricAt(timed, 12_000) == "Third")
     check(findLyricAt(timed, 15_000) == null) // After last cue ends.
 
-    val ties = listOf(
+    val ties = LyricTimeline(listOf(
         TimedLyricLine(1_000, 4_000, ""),
         TimedLyricLine(1_000, 4_000, "Lead"),
         TimedLyricLine(1_000, 4_000, "Harmony"),
-    )
+    ))
     check(findLyricAt(ties, 2_000) == "Lead")
 
-    val overlap = listOf(
+    val overlap = LyricTimeline(listOf(
         TimedLyricLine(1_000, 8_000, "Main"),
         TimedLyricLine(4_000, 6_000, "Echo"),
-    )
+    ))
     check(findLyricAt(overlap, 3_000) == "Main")
     check(findLyricAt(overlap, 5_000) == "Echo")
     check(findLyricAt(overlap, 7_000) == "Main")
 
-    val unterminated = listOf(
+    val masked = LyricTimeline(listOf(
+        TimedLyricLine(0, 12_000, "Main"),
+        TimedLyricLine(1_000, 2_000, "Echo"),
+        TimedLyricLine(4_000, 5_000, ""),
+        TimedLyricLine(6_000, 7_000, "Last"),
+    ))
+    check(findLyricAt(masked, 11_999) == "Main")
+    check(findLyricAt(masked, 4_500) == null)
+    check(findLyricAt(masked, 5_000) == "Main")
+
+    val unterminated = LyricTimeline(listOf(
         TimedLyricLine(1_000, 1_000, "Start"),
         TimedLyricLine(3_000, 5_000, "Timed"),
-    )
+    ))
     check(findLyricAt(unterminated, 2_000) == "Start")
     check(findLyricAt(unterminated, 4_000) == "Timed")
     check(findLyricAt(unterminated, 6_000) == null)
 
-    val unterminatedTail = listOf(
+    val unterminatedTail = LyricTimeline(listOf(
         TimedLyricLine(1_000, 1_000, "Start"),
         TimedLyricLine(3_000, 3_000, ""),
         TimedLyricLine(5_000, 5_000, "Finale"),
-    )
+    ))
     check(findLyricAt(unterminatedTail, 2_000) == "Start")
     check(findLyricAt(unterminatedTail, 4_000) == null)
     check(findLyricAt(unterminatedTail, 9_000) == "Finale")

@@ -93,7 +93,8 @@ internal class SeekPreviewLyrics private constructor(
         val hidden = remember(scope) { HiddenBubbleSurface(scope) }
         val timeMs = if (active) hoveredTimeMs else null
         val lines = if (active && timeMs != null) rememberSeekPreviewLines(documents) else emptyList()
-        val lyric = if (timeMs != null) findLyricAt(lines, timeMs) else null
+        val timeline = remember(lines) { LyricTimeline(lines) }
+        val lyric = if (timeMs != null) findLyricAt(timeline, timeMs) else null
         currentComposer.apply<HiddenBubbleSurface, Any>(hidden) { it.parent = this as? LayoutInfo }
         SideEffect { hidden.setHidden(lyric != null) }
         DisposableEffect(hidden) { onDispose { hidden.restore() } }
