@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -430,7 +431,8 @@ private suspend fun checkRailRenderingAndSmoothScroll() {
             val mUpTrace = mutableListOf<Int>()
             repeat(120) {
                 nanos = pump(listScene, start = nanos)
-                val contentFirst = skipPinnedHeader(listStateRef.layoutInfo.visibleItemsInfo).firstOrNull()?.index ?: 0
+                val visible = listStateRef.layoutInfo.visibleItemsInfo
+                val contentFirst = firstContentItem(visible)?.index ?: 0
                 mUpTrace += contentFirst
             }
             check(mUpTrace.any { it in (mIdx + 2) until (mIdx + 10) }) { "Expected intermediate frames scrolling back to M start, got ${mUpTrace.take(15)}" }
@@ -446,7 +448,8 @@ private suspend fun checkRailRenderingAndSmoothScroll() {
             val upTrace = mutableListOf<Int>()
             repeat(120) {
                 nanos = pump(listScene, start = nanos)
-                val contentFirst = skipPinnedHeader(listStateRef.layoutInfo.visibleItemsInfo).firstOrNull()?.index ?: 0
+                val visible = listStateRef.layoutInfo.visibleItemsInfo
+                val contentFirst = firstContentItem(visible)?.index ?: 0
                 upTrace += contentFirst
             }
             check(upTrace.any { it in (aIdx + 2) until mIdx }) { "Expected intermediate frames scrolling to A, got ${upTrace.take(15)}" }
@@ -462,10 +465,10 @@ private suspend fun checkRailRenderingAndSmoothScroll() {
         // Test LazyVerticalGrid rail rendering and click-to-scroll.
         val gridGroups = listOf('A' to 30, 'M' to 30, 'Z' to 30)
         val gridData = buildAlphabetIndex(gridGroups, hasHeader = false, descending = false, topPadding = 0.dp, bottomPadding = 0.dp)!!
-        lateinit var capturedGridFirst: () -> Int
+        lateinit var gridState: LazyGridState
         val gridScene = ImageComposeScene(400, 540, Density(1f)) {
             val state = rememberLazyGridState()
-            capturedGridFirst = { state.firstVisibleItemIndex }
+            gridState = state
             Box(Modifier.fillMaxSize()) {
                 LazyVerticalGrid(columns = GridCells.Fixed(3), state = state, modifier = Modifier.fillMaxSize()) {
                     items(90) { i ->
@@ -478,6 +481,9 @@ private suspend fun checkRailRenderingAndSmoothScroll() {
         try {
             var gridNanos = 16_000_000L
             repeat(4) { gridScene.render(gridNanos).close(); gridNanos += 16_000_000L }
+            val items = gridState.layoutInfo.visibleItemsInfo
+            check(widestVisibleRow(items) == 3)
+            check(widestVisibleRow(listOf(items[0], items[3], items[1], items[4], items[2])) == 3)
             val nodes = gridScene.semanticsOwners.flatMap { it.getAllSemanticsNodes(mergingEnabled = false) }
             val mNode = nodes.single { it.config.getOrNull(SemanticsProperties.ContentDescription) == listOf("M") }
             val aNode = nodes.single { it.config.getOrNull(SemanticsProperties.ContentDescription) == listOf("A") }
@@ -489,11 +495,11 @@ private suspend fun checkRailRenderingAndSmoothScroll() {
             repeat(120) {
                 gridScene.render(gridNanos).close()
                 gridNanos += 16_000_000L
-                gridDown += capturedGridFirst()
+                gridDown += gridState.firstVisibleItemIndex
             }
             check(gridDown.any { it in 1 until 30 }) { "Expected intermediate grid frames to M, got ${gridDown.take(15)}" }
             check(gridDown.zipWithNext().all { (a, b) -> b >= a }) { "Grid scroll to M was not monotonic: ${gridDown.take(30)}" }
-            check(capturedGridFirst() == 30) { "Expected M target index 30, got ${capturedGridFirst()}" }
+            check(gridState.firstVisibleItemIndex == 30) { "Expected M target index 30, got ${gridState.firstVisibleItemIndex}" }
             val aCenter = aNode.boundsInRoot.center
             gridScene.sendPointerEvent(PointerEventType.Press, aCenter)
             gridScene.sendPointerEvent(PointerEventType.Release, aCenter)
@@ -501,11 +507,11 @@ private suspend fun checkRailRenderingAndSmoothScroll() {
             repeat(120) {
                 gridScene.render(gridNanos).close()
                 gridNanos += 16_000_000L
-                gridUp += capturedGridFirst()
+                gridUp += gridState.firstVisibleItemIndex
             }
             check(gridUp.any { it in 1 until 30 }) { "Expected intermediate grid frames to A, got ${gridUp.take(15)}" }
             check(gridUp.zipWithNext().all { (a, b) -> b <= a }) { "Grid scroll to A was not monotonic: ${gridUp.take(30)}" }
-            check(capturedGridFirst() == 0) { "Expected A target index 0, got ${capturedGridFirst()}" }
+            check(gridState.firstVisibleItemIndex == 0) { "Expected A target index 0, got ${gridState.firstVisibleItemIndex}" }
         } finally {
             gridScene.close()
         }

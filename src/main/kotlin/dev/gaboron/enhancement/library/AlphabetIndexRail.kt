@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridItemInfo
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -125,15 +126,20 @@ internal fun scrollbarClearance(): Dp =
 
 // When a stickyHeader is pinned at offset 0, Compose keeps it at visible[0] even if
 // the user is scrolled deep inside that section (visible[1].index > visible[0].index + 1).
-internal fun skipPinnedHeader(visible: List<LazyListItemInfo>): List<LazyListItemInfo> =
-    if (visible.size >= 2 && visible[1].index > visible[0].index + 1) {
-        visible.subList(1, visible.size)
-    } else {
-        visible
+internal fun firstContentItem(
+    visible: List<LazyListItemInfo>,
+    accepts: (LazyListItemInfo) -> Boolean = { true },
+): LazyListItemInfo? {
+    val start = if (hasPinnedHeader(visible)) 1 else 0
+    for (i in start until visible.size) {
+        val item = visible[i]
+        if (accepts(item)) return item
     }
+    return null
+}
 
-private fun isPinnedHeader(visible: List<LazyListItemInfo>, item: LazyListItemInfo): Boolean =
-    visible.size >= 2 && item === visible[0] && visible[1].index > visible[0].index + 1
+private fun hasPinnedHeader(visible: List<LazyListItemInfo>): Boolean =
+    visible.size >= 2 && visible[1].index > visible[0].index + 1
 
 /**
  * Scroll continuously from the current position to [targetIndex] in a single unbroken
@@ -150,25 +156,36 @@ internal suspend fun smoothScrollToIndex(
     if (total <= 0) return
     val target = targetIndex.coerceIn(0, total - 1)
     var lastHeaderSize = 0
-    fun sampleHeaderSize(visible: List<LazyListItemInfo>) {
-        if (!hasStickyHeaders) return
-        val exact = visible.firstOrNull { it.index == target }
-        if (exact != null) {
-            lastHeaderSize = exact.size
-            return
+    fun visibleOffset(): Float? {
+        val visible = state.layoutInfo.visibleItemsInfo
+        if (visible.isEmpty()) return null
+        val pinned = hasPinnedHeader(visible)
+        var header: LazyListItemInfo? = null
+        var firstTrack: LazyListItemInfo? = null
+        for (i in visible.indices) {
+            val item = visible[i]
+            if (item.index == target && header == null) {
+                if (!hasStickyHeaders) return item.offset.toFloat()
+                header = item
+                lastHeaderSize = item.size
+            } else if (hasStickyHeaders && item.index == target + 1 && firstTrack == null) {
+                firstTrack = item
+            }
+            if (header != null && firstTrack != null) break
         }
-        if (lastHeaderSize == 0) {
-            val anyHeader = visible.firstOrNull { it.index in sectionIndices }
-                ?: if (visible.size >= 2 && visible[1].index > visible[0].index + 1) visible[0] else null
-            if (anyHeader != null) lastHeaderSize = anyHeader.size
+        if (!hasStickyHeaders) return null
+        if (header == null && lastHeaderSize == 0) {
+            val sample = visible.firstOrNull { it.index in sectionIndices }
+                ?: if (pinned) visible[0] else null
+            if (sample != null) lastHeaderSize = sample.size
         }
+        // A pinned header's offset no longer tracks its section. Measure from the first song.
+        if (firstTrack != null) return (firstTrack.offset - lastHeaderSize).toFloat()
+        if (pinned && header === visible[0]) return null
+        return header?.offset?.toFloat()
     }
     state.smoothScrollToTarget(
-        visibleOffset = {
-            val visible = state.layoutInfo.visibleItemsInfo
-            sampleHeaderSize(visible)
-            targetOffsetForList(visible, target, hasStickyHeaders, lastHeaderSize)
-        },
+        visibleOffset = ::visibleOffset,
         estimateDelta = { estimateListDelta(state, target) },
     )
 }
@@ -183,33 +200,10 @@ internal suspend fun smoothScrollToIndex(state: LazyGridState, targetIndex: Int)
     )
 }
 
-private fun targetOffsetForList(
-    visible: List<LazyListItemInfo>,
-    target: Int,
-    hasStickyHeaders: Boolean,
-    lastHeaderSize: Int,
-): Float? {
-    if (visible.isEmpty()) return null
-    val headerItem = visible.firstOrNull { it.index == target }
-    if (!hasStickyHeaders) return headerItem?.offset?.toFloat()
-
-    // Measure the true section start from the first track item immediately below the header
-    // so clicking the currently pinned letter still scrolls back up to its first song.
-    val firstTrack = visible.firstOrNull { it.index == target + 1 }
-    if (firstTrack != null) {
-        val headerSize = headerItem?.size ?: lastHeaderSize
-        return (firstTrack.offset - headerSize).toFloat()
-    }
-    if (headerItem != null && !isPinnedHeader(visible, headerItem)) {
-        return headerItem.offset.toFloat()
-    }
-    return null
-}
-
 private fun estimateListDelta(state: LazyListState, target: Int): Float? {
-    val visible = skipPinnedHeader(state.layoutInfo.visibleItemsInfo)
+    val visible = state.layoutInfo.visibleItemsInfo
     if (visible.isEmpty()) return null
-    val first = visible.first()
+    val first = firstContentItem(visible) ?: return null
     val last = visible.last()
     val spanItems = (last.index - first.index + 1).coerceAtLeast(1)
     val spanPx = (last.offset + last.size - first.offset).coerceAtLeast(1)
@@ -217,17 +211,37 @@ private fun estimateListDelta(state: LazyListState, target: Int): Float? {
     return (target - first.index) * avgStep + first.offset
 }
 
+// Layout normally reports each row contiguously. Unknown rows do not contribute,
+// and reordered items during placement animations still count toward their own row.
+internal fun widestVisibleRow(visible: List<LazyGridItemInfo>): Int {
+    var previous = -1
+    var count = 0
+    var widest = 1
+    for (i in visible.indices) {
+        val row = visible[i].row
+        if (row < 0) continue
+        if (row < previous) {
+            val counts = HashMap<Int, Int>()
+            for (item in visible) {
+                val key = item.row
+                if (key < 0) continue
+                val total = (counts[key] ?: 0) + 1
+                counts[key] = total
+                widest = maxOf(widest, total)
+            }
+            return widest
+        }
+        count = if (row == previous) count + 1 else 1
+        widest = maxOf(widest, count)
+        previous = row
+    }
+    return widest
+}
+
 private fun estimateGridDelta(state: LazyGridState, target: Int): Float? {
-    val info = state.layoutInfo
-    val visible = info.visibleItemsInfo
+    val visible = state.layoutInfo.visibleItemsInfo
     if (visible.isEmpty()) return null
-    val itemsPerRow = visible
-        .mapNotNull { item -> item.row.takeIf { it >= 0 }?.let { it to item.index } }
-        .groupBy({ it.first }, { it.second })
-        .values
-        .maxOfOrNull { it.size }
-        ?.coerceAtLeast(1)
-        ?: 1
+    val itemsPerRow = widestVisibleRow(visible)
     val first = visible.first()
     val last = visible.last()
     val firstRow = if (first.row >= 0) first.row else first.index / itemsPerRow

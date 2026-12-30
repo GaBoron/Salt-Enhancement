@@ -214,8 +214,7 @@ internal class AlphabetIndex private constructor(
         val activeKey by remember(data, listState) {
             derivedStateOf {
                 val visible = listState.layoutInfo.visibleItemsInfo
-                val content = skipPinnedHeader(visible)
-                val firstVisible = content.firstOrNull { it.offset + it.size > 0 }?.index
+                val firstVisible = firstContentItem(visible) { it.offset + it.size > 0 }?.index
                     ?: listState.firstVisibleItemIndex
                 activeLetterForIndex(data.sections, firstVisible)
             }
