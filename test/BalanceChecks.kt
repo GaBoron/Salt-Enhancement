@@ -34,6 +34,8 @@ internal fun checkBalance(file: File) {
     repeat(48000) { overs.add(0, sin(PI * it / 2 + PI / 4)) }
     check(checkNotNull(overs.finish()).truePeak > -0.5)
 
+    checkPeakContinuity()
+
     val first = Source(Any(), Any(), file.path)
     val second = first.copy(media = Any())
     val current = AtomicReference<Source?>()
@@ -133,5 +135,24 @@ internal fun checkPrefetch(file: File, nextFile: File) {
         check(submissions.poll(5, SECONDS) == second to -5f)
         println("Cached submission: " + (System.nanoTime() - start) / 1_000_000.0 + " ms")
         check(scans.get() == 2)
+    }
+}
+
+// Two adjacent full-scale samples peak between samples at the central phase-1 taps.
+private fun checkPeakContinuity() {
+    val expected = 20 * log10(0.465087890625 + 0.77978515625)
+    for (length in listOf(4095, 4096, 4097)) {
+        val meter = LoudnessMeter(8000, 1)
+        meter.add(0, 0.1) // Open the loudness gate before the last partial step.
+        repeat(length - 3) { meter.add(0, 0.0) }
+        meter.add(0, 1.0)
+        meter.add(0, 1.0)
+        val preview = checkNotNull(meter.snapshot())
+        check(preview.truePeak == 0.0 && meter.snapshot() == preview)
+        if (length == 4096) {
+            repeat(512) { meter.add(0, 0.0) }
+            check(checkNotNull(meter.snapshot()).truePeak == expected)
+        }
+        check(checkNotNull(meter.finish()).truePeak == expected)
     }
 }

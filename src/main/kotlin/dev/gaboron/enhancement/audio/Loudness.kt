@@ -20,7 +20,9 @@ internal class LoudnessMeter(rate: Int, channels: Int) {
     private val filters = Array(channels) { Channel(rate) }
     private val step = (rate / 10.0).roundToInt()
     private val ring = DoubleArray(4)
-    private val blocks = ArrayList<Double>()
+    private var blocks = DoubleArray(128)
+    private var blockCount = 0
+    private var blockSum = 0.0
     private var steps = 0
     private var frames = 0
     private var energy = 0.0
@@ -36,7 +38,11 @@ internal class LoudnessMeter(rate: Int, channels: Int) {
         // 400 ms blocks with 75% overlap and an absolute gate at -70 LUFS.
         if (steps >= 4) {
             val mean = ring.sum() / (4 * step)
-            if (mean > ABSOLUTE_GATE) blocks.add(mean)
+            if (mean > ABSOLUTE_GATE) {
+                if (blockCount == blocks.size) blocks = blocks.copyOf(blockCount * 2)
+                blocks[blockCount++] = mean
+                blockSum += mean
+            }
         }
     }
 
@@ -46,10 +52,19 @@ internal class LoudnessMeter(rate: Int, channels: Int) {
     }
 
     fun snapshot(): Loudness? {
-        if (blocks.isEmpty()) return null
-        val relativeGate = blocks.average() / 10.0
-        val power = blocks.filter { it > relativeGate }.average()
-        val peak = filters.maxOf { it.peak }
+        if (blockCount == 0) return null
+        val relativeGate = blockSum / blockCount / 10.0
+        var sum = 0.0
+        var count = 0
+        for (i in 0 until blockCount) {
+            val mean = blocks[i]
+            if (mean > relativeGate) {
+                sum += mean
+                count++
+            }
+        }
+        val power = sum / count
+        val peak = filters.maxOf { it.currentPeak() }
         return Loudness(-0.691 + 10 * log10(power), 20 * log10(peak))
     }
 
@@ -61,41 +76,79 @@ internal class LoudnessMeter(rate: Int, channels: Int) {
 private class Channel(rate: Int) {
     private val shelf = Biquad(rate, 1681.974450955533, 0.7071752369554196, 3.999843853973347)
     private val highPass = Biquad(rate, 38.13547087602444, 0.5003270373238773)
-    private val history = DoubleArray(24)
-    private var cursor = 0
-    var peak = 0.0
-        private set
+    private val samples = DoubleArray(HISTORY + BATCH)
+    private val a = DoubleArray(BATCH)
+    private val b = DoubleArray(BATCH)
+    private val c = DoubleArray(BATCH)
+    private val d = DoubleArray(BATCH)
+    private var pending = 0
+    private var peak = 0.0
 
     fun process(x: Double): Double {
-        interpolate(x)
+        append(x)
         return highPass.filter(shelf.filter(x))
     }
 
     fun flushPeak() {
-        repeat(11) { interpolate(0.0) }
+        repeat(HISTORY) { append(0.0) }
     }
 
-    private fun interpolate(x: Double) {
-        peak = max(peak, abs(x))
-        history[cursor] = x
-        history[cursor + 12] = x
-        cursor = (cursor + 1) % 12
-        var a = 0.0
-        var b = 0.0
-        var c = 0.0
-        var d = 0.0
-        for (i in 0..11) {
-            val v = history[cursor + i]
-            a += v * phase0[i]
-            b += v * phase1[i]
-            c += v * phase1[11 - i]
-            d += v * phase0[11 - i]
+    fun currentPeak(): Double {
+        if (pending > 0) interpolate()
+        return peak
+    }
+
+    private fun append(x: Double) {
+        samples[HISTORY + pending] = x
+        if (++pending == BATCH) interpolate()
+    }
+
+    // Independent output samples share a tap, allowing SIMD without reordering
+    // the additions for any one output. Keep the last 11 inputs across previews.
+    private fun interpolate() {
+        val size = pending
+        // Include history so even a peak spanning two batches is bounded.
+        var largest = 0.0
+        for (i in 0 until size + HISTORY) {
+            val magnitude = abs(samples[i])
+            if (magnitude > largest) largest = magnitude
         }
-        peak = max(peak, max(max(abs(a), abs(b)), max(abs(c), abs(d))))
+        if (largest * peakBound > peak) {
+            peak = max(peak, largest)
+            measurePhases(size)
+        }
+        samples.copyInto(samples, 0, size, size + HISTORY)
+        pending = 0
+    }
+
+    private fun measurePhases(size: Int) {
+        a.fill(0.0, 0, size)
+        b.fill(0.0, 0, size)
+        c.fill(0.0, 0, size)
+        d.fill(0.0, 0, size)
+        for (tap in 0..HISTORY) {
+            val p0 = phase0[tap]
+            val p1 = phase1[tap]
+            val p2 = phase1[HISTORY - tap]
+            val p3 = phase0[HISTORY - tap]
+            for (i in 0 until size) {
+                val x = samples[tap + i]
+                a[i] += x * p0
+                b[i] += x * p1
+                c[i] += x * p2
+                d[i] += x * p3
+            }
+        }
+        for (i in 0 until size) {
+            val candidate = max(max(abs(a[i]), abs(b[i])), max(abs(c[i]), abs(d[i])))
+            if (candidate > peak) peak = candidate
+        }
     }
 
     // ITU-R BS.1770-5 Annex 2, four-phase FIR. Phases 2 and 3 are mirrored.
     companion object {
+        const val HISTORY = 11
+        const val BATCH = 256
         val phase0 = doubleArrayOf(
             0.001708984375, 0.010986328125, -0.0196533203125, 0.033203125,
             -0.0594482421875, 0.1373291015625, 0.97216796875, -0.102294921875,
@@ -106,6 +159,8 @@ private class Channel(rate: Int) {
             -0.16650390625, 0.465087890625, 0.77978515625, -0.2003173828125,
             0.1015625, -0.0582275390625, 0.0330810546875, -0.0189208984375
         )
+        // Triangle inequality with headroom for rounding over the 12 taps.
+        val peakBound = max(phase0.sumOf { abs(it) }, phase1.sumOf { abs(it) }) * 1.001
     }
 }
 

@@ -96,11 +96,14 @@ internal class BassDecoder(private val resources: Path) {
                 val bytes = read.invoke(stream, buffer, 65536) as Int
                 if (bytes == -1 && error.invoke() as Int == 45) return meter.finish() // BASS_ERROR_ENDED
                 if (bytes <= 0 || bytes % (channels * 4) != 0) return null
-                for (i in 0 until bytes / 4) {
-                    meter.add(i % channels, buffer.getAtIndex(JAVA_FLOAT, i.toLong()).toDouble())
+                val samples = bytes / 4
+                var i = 0L
+                while (i < samples) {
+                    meter.add(0, buffer.getAtIndex(JAVA_FLOAT, i++).toDouble())
+                    if (channels == 2) meter.add(1, buffer.getAtIndex(JAVA_FLOAT, i++).toDouble())
                 }
                 if (previewSamples > 0) {
-                    previewSamples -= bytes / 4
+                    previewSamples -= samples
                     if (previewSamples <= 0) meter.snapshot()?.let(preview)
                 }
             }
