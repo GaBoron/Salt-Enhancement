@@ -16,6 +16,7 @@ import dev.gaboron.enhancement.audio.BalanceLevel
 import dev.gaboron.enhancement.cli.CliControl
 import dev.gaboron.enhancement.cli.CliSetup
 import dev.gaboron.enhancement.library.AlphabetIndex
+import dev.gaboron.enhancement.library.PinyinSearch
 import dev.gaboron.enhancement.library.StartupLibraryRefresh
 import dev.gaboron.enhancement.player.AutoCenterCover
 import dev.gaboron.enhancement.player.DeviceVolumeMemory
@@ -62,6 +63,9 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     }
     private val alphabetIndex = FeatureSwitch("字母索引") {
         AlphabetIndex.resolve(WorkshopApi::class.java).also { it.install(WorkshopApi.hookRegistrar) }
+    }
+    private val pinyinSearch = FeatureSwitch("拼音搜索") {
+        PinyinSearch.resolve(WorkshopApi::class.java).also { it.install(WorkshopApi.hookRegistrar) }
     }
     private val shuffleQueue = FeatureSwitch("显示随机播放顺序") {
         ShuffleQueue().also { it.install(WorkshopApi.hookRegistrar) }
@@ -126,6 +130,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
 
         keepAwake.configure(hookEnabled("player_keep_awake"))
         alphabetIndex.configure(hookEnabled("alphabet_index"))
+        pinyinSearch.configure(hookEnabled("pinyin_search"))
         val textMode = PlayerBarTextMode.select(
             marquee = hookEnabled("player_bar_marquee"),
             expand = hookEnabled("player_bar_expand")
@@ -321,6 +326,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             configureBalance(null)
             removeAudio()
             alphabetIndex.close()
+            pinyinSearch.close()
             removePlayerBar()
             removePlayerBarText()
             shuffleQueue.close()

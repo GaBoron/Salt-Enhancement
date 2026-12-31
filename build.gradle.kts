@@ -22,6 +22,7 @@ dependencies {
     compileOnly("io.github.moriafly:salt-ui-desktop:3.1.0-alpha02") { isTransitive = false }
     compileOnly("net.java.dev.jna:jna-platform:5.18.1")
     compileOnly("org.jetbrains.kotlinx:kotlinx-serialization-json:1.10.0")
+    implementation("com.github.houbb:pinyin:0.4.0")
 }
 
 spmod {
@@ -84,7 +85,7 @@ fun hostCheck(name: String, entry: String, purpose: String) = tasks.register<Jav
     onlyIf("Supply -PspwApp=<SPW app directory>") { spwApp.isPresent }
     mainClass.set("dev.gaboron.enhancement.$entry")
     jvmArgs("--enable-native-access=ALL-UNNAMED")
-    classpath = sourceSets.test.get().output + sourceSets.main.get().output + configurations.getByName("embeddedHooks")
+    classpath = sourceSets.test.get().output + sourceSets.main.get().output + configurations.runtimeClasspath.get() + configurations.getByName("embeddedHooks")
     if (spwApp.isPresent) {
         val app = file(spwApp.get())
         classpath += files(app.resolve("ffmpeg-x64.dll"))
@@ -104,6 +105,7 @@ checkCli.configure {
 val checkPosition = hostCheck("checkPosition", "player.PositionChecksKt", "Check playback position across SPW restarts")
 val checkLibraryRefresh = hostCheck("checkLibraryRefresh", "library.LibraryRefreshChecksKt", "Check startup music library refresh")
 val checkAlphabetIndex = hostCheck("checkAlphabetIndex", "library.AlphabetIndexChecksKt", "Check alphabet index rail, bindings and smooth scroll")
+val checkPinyinSearch = hostCheck("checkPinyinSearch", "library.PinyinSearchChecksKt", "Check library pinyin search hooks and matcher")
 val checkShuffleQueue = hostCheck("checkShuffleQueue", "player.ShuffleQueueChecksKt", "Check random playback order and queue selection")
 val checkPlayerBar = hostCheck("checkPlayerBar", "player.PlayerBarChecksKt", "Check player bar navigation, labels and seek bar motion")
 val checkSeekPreviewLyrics = hostCheck("checkSeekPreviewLyrics", "player.SeekPreviewLyricsChecksKt", "Check seek bar hover popup lyrics preview")
@@ -123,7 +125,7 @@ hostCheck("identityCheck", "smtc.IdentityChecksKt", "Exercise temporary Windows 
 tasks.test {
     // The integration checks use SPW's own runtime in a separate JVM.
     dependsOn(checkSidebar, checkPlayerBar, checkSeekPreviewLyrics, checkShuffleQueue, checkLyricsCopy, checkAutoCenterCover, checkKeepAwake, checkShortcuts,
-        checkPosition, checkLibraryRefresh, checkAlphabetIndex, checkSmtc, checkPluginUpdates, checkCli)
+        checkPosition, checkLibraryRefresh, checkAlphabetIndex, checkPinyinSearch, checkSmtc, checkPluginUpdates, checkCli)
     enabled = false
 }
 
