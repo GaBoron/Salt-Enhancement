@@ -1,7 +1,7 @@
 package dev.gaboron.enhancement.audio
 
 import java.io.File
-import java.io.RandomAccessFile
+import java.io.DataInputStream
 
 internal data class AudioFormats(val music: Boolean, val containers: Boolean) {
     val extensions = buildSet {
@@ -29,40 +29,46 @@ internal data class AudioFormats(val music: Boolean, val containers: Boolean) {
 
 // A video with a soundtrack also passes BASS's audio probe. Inspect the track handlers
 // without searching compressed data or loading a potentially large movie into memory.
-internal fun File.isAudioOnlyMp4(): Boolean = RandomAccessFile(this, "r").use { input ->
+internal fun File.isAudioOnlyMp4(): Boolean = inputStream().use { file ->
+    val size = file.channel.size()
+    val input = DataInputStream(file.buffered())
     var audio = false
-    var video = false
     var remainingBoxes = 16_384
     val path = intArrayOf(0x6d6f6f76, 0x7472616b, 0x6d646961, 0x68646c72) // moov/trak/mdia/hdlr
 
-    fun inspect(end: Long, depth: Int): Boolean {
-        while (input.filePointer < end) {
-            val start = input.filePointer
-            if (--remainingBoxes < 0 || end - start < 8) return false
-            val size = input.readInt().toUInt().toLong()
+    // Each successful call consumes exactly its parent payload. Track logical bytes
+    // because read-ahead moves the file position beyond the current box.
+    fun inspect(bytes: Long, depth: Int): Boolean {
+        var remaining = bytes
+        while (remaining > 0) {
+            if (--remainingBoxes < 0 || remaining < 8) return false
+            val shortSize = input.readInt().toUInt().toLong()
             val type = input.readInt()
-            val length = when (size) {
-                0L -> end - start
-                1L -> if (end - start >= 16) input.readLong() else return false
-                else -> size
+            val header = if (shortSize == 1L) 16L else 8L
+            if (remaining < header) return false
+            val length = when (shortSize) {
+                0L -> remaining
+                1L -> input.readLong()
+                else -> shortSize
             }
-            if (length < input.filePointer - start || length > end - start) return false
-            val next = start + length
-            if (type == path[depth]) {
-                if (depth < path.lastIndex) {
-                    if (!inspect(next, depth + 1)) return false
-                } else {
-                    if (next - input.filePointer < 12) return false
-                    input.skipBytes(8) // FullBox version/flags and pre_defined
+            if (length < header || length > remaining) return false
+            val payload = length - header
+            when {
+                type != path[depth] -> input.skipNBytes(payload)
+                depth < path.lastIndex -> if (!inspect(payload, depth + 1)) return false
+                else -> {
+                    if (payload < 12) return false
+                    input.skipNBytes(8) // FullBox version/flags and pre_defined
                     when (input.readInt()) {
                         0x736f756e -> audio = true // soun
-                        0x76696465 -> video = true // vide
+                        0x76696465 -> return false // vide
                     }
+                    input.skipNBytes(payload - 12)
                 }
             }
-            input.seek(next)
+            remaining -= length
         }
         return true
     }
-    inspect(input.length(), 0) && audio && !video
+    inspect(size, 0) && audio
 }

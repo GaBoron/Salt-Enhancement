@@ -5,6 +5,7 @@ import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.xuncorp.spw.workshop.api.WorkshopApi
 import dev.gaboron.enhancement.ui.WorkshopUi
+import java.io.DataOutputStream
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
@@ -83,9 +84,33 @@ private fun checkSamples(root: File, host: AudioBindings, decoder: BassDecoder) 
     check(checkNotNull(decoder.probe(lossless, true)).durationMs == 2000L)
     val audio = sample("music.m4s", "-c:a", "aac", "-movflags", "+frag_keyframe", "-f", "mp4")
     check(audio.isAudioOnlyMp4())
+    checkMp4Boundaries(root, audio)
     val video = sample("video.mp4", "-f", "lavfi", "-i", "color=s=64x64:r=2:d=2", "-c:v", "mpeg4", "-c:a", "aac")
     check(!video.isAudioOnlyMp4())
     val broken = root.resolve("truncated.mp4").apply { writeBytes(audio.inputStream().use { it.readNBytes(10) }) }
     check(!broken.isAudioOnlyMp4() && decoder.probe(broken, true) == null)
     println("Checked decode, fallback metadata, audio-only filtering and malformed input")
+}
+
+private fun checkMp4Boundaries(root: File, audio: File) {
+    val file = root.resolve("boxes.mp4")
+    fun writeBoxes(length: Long) {
+        DataOutputStream(file.outputStream()).use { out ->
+            out.writeInt(1)
+            out.writeBytes("free")
+            out.writeLong(length)
+            out.write(ByteArray(16_384))
+            audio.inputStream().use { it.copyTo(out) }
+        }
+    }
+    writeBoxes(16L + 16_384)
+    check(file.isAudioOnlyMp4())
+    file.appendBytes(byteArrayOf(0, 0, 0, 1)) // Incomplete trailing header after a valid track.
+    check(!file.isAudioOnlyMp4())
+    file.appendBytes("free".toByteArray()) // Missing extended size.
+    check(!file.isAudioOnlyMp4())
+    writeBoxes(15)
+    check(!file.isAudioOnlyMp4())
+    writeBoxes(Long.MAX_VALUE)
+    check(!file.isAudioOnlyMp4())
 }
