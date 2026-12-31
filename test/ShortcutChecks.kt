@@ -115,6 +115,11 @@ private fun checkPlaybackTargets() {
     check(jump(1000, -1) == null && jump(2000, -1) == 1000L)
     check(jump(2400, 0) == 2000L && jump(2000, 1) == 3000L)
     check(jump(3100, 1) == null && lyricTarget(emptyList(), 0, 5000, 1) == null)
+    val mixed = listOf(line(5000), line(4000), line(2000), line(0), line(3000), line(1000), line(2000))
+    check(lyricTarget(mixed, 2000, 5000, -1) == 1000L)
+    check(lyricTarget(mixed, 2000, 5000, 1) == 3000L)
+    check(lyricTarget(mixed, 1000, 5000, -1) == 0L)
+    check(lyricTarget(mixed, 4000, 5000, 1) == null)
     check(steppedSpeed(1.25f, 0.1f) == 1.35f && steppedSpeed(1.25f, -0.1f) == 1.15f)
     check(steppedSpeed(0.55f, -0.1f) == 0.5f && steppedSpeed(3.95f, 0.1f) == 4f)
 }

@@ -85,12 +85,29 @@ internal fun shortcutActions(playback: WorkshopApi.Playback): List<Shortcut> = b
 
 // Overlapping voices and translations can share a start time. Each key press moves to a distinct cue.
 internal fun lyricTarget(lines: List<LyricsLine>, position: Long, duration: Long, offset: Int): Long? {
-    val starts = lines.asSequence()
-        .filter { it.startTime in 0 until duration && it.pureMainText.isNotBlank() }
-        .map { it.startTime }
-        .distinct().sorted().toList()
-    val current = starts.indexOfLast { it <= position }
-    return starts.getOrNull(current + offset)
+    // Input can be out of order. Keep the two latest distinct starts at or before
+    // the playhead and the earliest one after it, without sorting the whole song.
+    var previous = -1L
+    var current = -1L
+    var next = duration
+    for (line in lines) {
+        val start = line.startTime
+        if (start < 0 || start >= next || line.pureMainText.isBlank()) continue
+        when {
+            start > position -> next = start
+            start > current -> {
+                previous = current
+                current = start
+            }
+            start < current && start > previous -> previous = start
+        }
+    }
+    return when (offset) {
+        -1 -> previous.takeIf { it >= 0 }
+        0 -> current.takeIf { it >= 0 }
+        1 -> next.takeIf { it < duration }
+        else -> null
+    }
 }
 
 // Match the desktop speed editor's two decimal places and range, including custom rates like 1.25.
