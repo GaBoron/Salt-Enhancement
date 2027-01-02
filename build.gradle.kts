@@ -106,6 +106,7 @@ val checkPosition = hostCheck("checkPosition", "player.PositionChecksKt", "Check
 val checkLibraryRefresh = hostCheck("checkLibraryRefresh", "library.LibraryRefreshChecksKt", "Check startup music library refresh")
 val checkAlphabetIndex = hostCheck("checkAlphabetIndex", "library.AlphabetIndexChecksKt", "Check alphabet index rail, bindings and smooth scroll")
 val checkPinyinSearch = hostCheck("checkPinyinSearch", "library.PinyinSearchChecksKt", "Check library pinyin search hooks and matcher")
+val checkTrackHoverQueue = hostCheck("checkTrackHoverQueue", "library.TrackHoverQueueChecksKt", "Check track row hover quick-queue hooks and UI")
 val checkShuffleQueue = hostCheck("checkShuffleQueue", "player.ShuffleQueueChecksKt", "Check random playback order and queue selection")
 val checkPlayerBar = hostCheck("checkPlayerBar", "player.PlayerBarChecksKt", "Check player bar navigation, labels and seek bar motion")
 val checkSeekPreviewLyrics = hostCheck("checkSeekPreviewLyrics", "player.SeekPreviewLyricsChecksKt", "Check seek bar hover popup lyrics preview")
@@ -125,7 +126,7 @@ hostCheck("identityCheck", "smtc.IdentityChecksKt", "Exercise temporary Windows 
 tasks.test {
     // The integration checks use SPW's own runtime in a separate JVM.
     dependsOn(checkSidebar, checkPlayerBar, checkSeekPreviewLyrics, checkShuffleQueue, checkLyricsCopy, checkAutoCenterCover, checkKeepAwake, checkShortcuts,
-        checkPosition, checkLibraryRefresh, checkAlphabetIndex, checkPinyinSearch, checkSmtc, checkPluginUpdates, checkCli)
+        checkPosition, checkLibraryRefresh, checkAlphabetIndex, checkPinyinSearch, checkTrackHoverQueue, checkSmtc, checkPluginUpdates, checkCli)
     enabled = false
 }
 

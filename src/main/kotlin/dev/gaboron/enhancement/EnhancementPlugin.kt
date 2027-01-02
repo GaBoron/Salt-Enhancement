@@ -18,6 +18,7 @@ import dev.gaboron.enhancement.cli.CliSetup
 import dev.gaboron.enhancement.library.AlphabetIndex
 import dev.gaboron.enhancement.library.PinyinSearch
 import dev.gaboron.enhancement.library.StartupLibraryRefresh
+import dev.gaboron.enhancement.library.TrackHoverQueueActions
 import dev.gaboron.enhancement.player.AutoCenterCover
 import dev.gaboron.enhancement.player.DeviceVolumeMemory
 import dev.gaboron.enhancement.player.LyricsCopyMenu
@@ -66,6 +67,9 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
     }
     private val pinyinSearch = FeatureSwitch("拼音搜索") {
         PinyinSearch.resolve(WorkshopApi::class.java).also { it.install(WorkshopApi.hookRegistrar) }
+    }
+    private val trackHoverQueue = FeatureSwitch("歌曲列表悬停快捷加队") {
+        TrackHoverQueueActions.resolve(WorkshopApi::class.java, ::warn).also { it.install(WorkshopApi.hookRegistrar) }
     }
     private val shuffleQueue = FeatureSwitch("显示随机播放顺序") {
         ShuffleQueue().also { it.install(WorkshopApi.hookRegistrar) }
@@ -131,6 +135,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
         keepAwake.configure(hookEnabled("player_keep_awake"))
         alphabetIndex.configure(hookEnabled("alphabet_index"))
         pinyinSearch.configure(hookEnabled("pinyin_search"))
+        trackHoverQueue.configure(hookEnabled("track_hover_queue_actions"))
         val textMode = PlayerBarTextMode.select(
             marquee = hookEnabled("player_bar_marquee"),
             expand = hookEnabled("player_bar_expand")
@@ -327,6 +332,7 @@ class EnhancementPlugin(context: PluginContext) : SpwPlugin(context) {
             removeAudio()
             alphabetIndex.close()
             pinyinSearch.close()
+            trackHoverQueue.close()
             removePlayerBar()
             removePlayerBarText()
             shuffleQueue.close()
