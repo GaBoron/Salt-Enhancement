@@ -9,6 +9,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -69,6 +72,8 @@ private fun checkHoverOverlayAndClicks() {
     var addedNext = 0
     var addedEnd = 0
     var rowClicks = 0
+    var activeTrack by mutableStateOf("track-1")
+    val addedTracks = mutableListOf<Pair<String, String>>()
 
     val scene = ImageComposeScene(width = 600, height = 80, density = Density(1f)) {
         SaltTheme {
@@ -79,13 +84,19 @@ private fun checkHoverOverlayAndClicks() {
                         .height(56.dp)
                         .clickable { rowClicks += 1 },
                 ) {
-                    Text("Sample Song")
+                    Text("Sample Song $activeTrack")
                 }
                 TrackHoverQueueSiblingOverlay(
-                    trackKey = "track-1",
+                    trackKey = activeTrack,
                     layoutKey = "default",
-                    onAddAfterCurrent = { addedNext += 1 },
-                    onAddToEnd = { addedEnd += 1 },
+                    onAddAfterCurrent = {
+                        addedNext += 1
+                        addedTracks += activeTrack to "next"
+                    },
+                    onAddToEnd = {
+                        addedEnd += 1
+                        addedTracks += activeTrack to "end"
+                    },
                 )
             }
         }
@@ -120,8 +131,8 @@ private fun checkHoverOverlayAndClicks() {
         check(nextNode.boundsInRoot.right <= endNode.boundsInRoot.left) {
             "Play-next button should sit to the left of append-end button"
         }
-        check(endNode.boundsInRoot.right <= 600f - 46f) {
-            "Buttons should leave clearance for SPW's right-side hover selection icon, got ${endNode.boundsInRoot}"
+        check(endNode.boundsInRoot.right <= 600f - 104f) {
+            "Buttons should sit left of duration and right-side controls, got ${endNode.boundsInRoot}"
         }
 
         // Click play-next plus button.
@@ -162,6 +173,25 @@ private fun checkHoverOverlayAndClicks() {
         repeat(10) { pump() }
         check(findNode(QueueAddVariant.AfterCurrent.label) == null) { "Buttons should hide after hover exit" }
         check(findNode(QueueAddVariant.AtQueueEnd.label) == null) { "Buttons should hide after hover exit" }
+
+        // Simulate LazyColumn reusing the same composition slot for another track after scrolling.
+        activeTrack = "track-2"
+        pump()
+        scene.sendPointerEvent(PointerEventType.Move, Offset(120f, 28f))
+        repeat(10) { pump() }
+        val reusedNext = checkNotNull(findNode(QueueAddVariant.AfterCurrent.label)) {
+            "Buttons must still appear after LazyColumn reuses the slot for a new track"
+        }
+        val reusedCenter = reusedNext.boundsInRoot.center
+        scene.sendPointerEvent(PointerEventType.Move, reusedCenter)
+        pump()
+        scene.sendPointerEvent(PointerEventType.Press, reusedCenter, button = PointerButton.Primary)
+        pump()
+        scene.sendPointerEvent(PointerEventType.Release, reusedCenter, button = PointerButton.Primary)
+        pump()
+        check(addedTracks.lastOrNull() == ("track-2" to "next")) {
+            "Expected reused slot click to target track-2, got $addedTracks"
+        }
     } finally {
         scene.close()
     }

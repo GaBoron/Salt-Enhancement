@@ -85,7 +85,7 @@ internal fun TrackHoverQueueSiblingOverlay(
                     rowHeightPx = parentHeight
                 }
             }
-            .passiveSiblingHover { rowHovered = it },
+            .passiveSiblingHover(trackKey) { rowHovered = it },
     )
 
     // Action pill container: has no pointer input of its own; only the visible pill intercepts clicks.
@@ -99,16 +99,19 @@ internal fun TrackHoverQueueSiblingOverlay(
             onAddAfterCurrent = onAddAfterCurrent,
             onAddToEnd = onAddToEnd,
             modifier = Modifier
-                // Keep clear of SPW's own hover selection circle (end = 22.dp, size = itemIcon).
-                .padding(end = 22.dp + SaltTheme.dimens.itemIcon + 8.dp),
+                // Sit cleanly to the left of the duration column (48.dp) and right-side controls.
+                .padding(end = SaltTheme.dimens.padding * 3 + 72.dp),
         )
     }
 }
 
-private fun Modifier.passiveSiblingHover(onHoverChanged: (Boolean) -> Unit): Modifier =
-    this.then(PassiveSiblingHoverElement(onHoverChanged))
+private fun Modifier.passiveSiblingHover(
+    key: Any?,
+    onHoverChanged: (Boolean) -> Unit,
+): Modifier = this.then(PassiveSiblingHoverElement(key, onHoverChanged))
 
 private class PassiveSiblingHoverElement(
+    private val key: Any?,
     private val onHoverChanged: (Boolean) -> Unit,
 ) : ModifierNodeElement<PassiveSiblingHoverNode>() {
     override fun create() = PassiveSiblingHoverNode(onHoverChanged)
@@ -118,8 +121,9 @@ private class PassiveSiblingHoverElement(
     override fun InspectorInfo.inspectableProperties() {
         name = "passiveSiblingHover"
     }
-    override fun equals(other: Any?) = other is PassiveSiblingHoverElement
-    override fun hashCode() = 0
+    override fun equals(other: Any?): Boolean =
+        other is PassiveSiblingHoverElement && key == other.key && onHoverChanged === other.onHoverChanged
+    override fun hashCode(): Int = 31 * (key?.hashCode() ?: 0) + System.identityHashCode(onHoverChanged)
 }
 
 private class PassiveSiblingHoverNode(
@@ -134,7 +138,7 @@ private class PassiveSiblingHoverNode(
     ) {
         if (pass != PointerEventPass.Main) return
         when (pointerEvent.type) {
-            PointerEventType.Enter -> onHoverChanged(true)
+            PointerEventType.Enter, PointerEventType.Move -> onHoverChanged(true)
             PointerEventType.Exit -> onHoverChanged(false)
         }
     }
@@ -177,7 +181,7 @@ internal fun TrackHoverQueueOverlay(
             .clip(pillShape)
             .background(SaltTheme.colors.subBackground)
             .border(0.5.dp, SaltTheme.colors.stroke, pillShape)
-            .passiveSiblingHover(onHoverChanged)
+            .passiveSiblingHover(visible, onHoverChanged)
             .padding(2.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
