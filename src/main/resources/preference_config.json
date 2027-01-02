@@ -193,19 +193,6 @@
       ]
     },
     {
-      "title": "创意工坊",
-      "config": "enhancement.json",
-      "preferences": [
-        {
-          "type": "switch",
-          "key": "check_plugin_updates",
-          "title": "检查插件更新（微软商店版）",
-          "summary": "开启时和启动椒盐后，访问本地插件登记的 GitHub 仓库。有新版本时可从弹窗前往发布页。需要 Hook 权限。Steam 版不检查。",
-          "default_value": false
-        }
-      ]
-    },
-    {
       "title": "命令行",
       "config": "enhancement.json",
       "preferences": [
@@ -252,6 +239,26 @@
         },
         {
           "type": "switch",
+          "key": "smtc_lyrics",
+          "title": "在 SMTC 中显示歌词",
+          "summary": "Windows 媒体卡片的歌名栏显示当前歌词，歌手栏显示「歌名 - 歌手」。没有当前歌词时显示原歌曲信息。需要 Hook 权限。",
+          "default_value": false
+        }
+      ]
+    },
+    {
+      "title": "渠道独占",
+      "config": "enhancement.json",
+      "preferences": [
+        {
+          "type": "switch",
+          "key": "check_plugin_updates",
+          "title": "检查插件更新（微软商店版）",
+          "summary": "开启时和启动椒盐后，访问本地插件登记的 GitHub 仓库。有新版本时可从弹窗前往发布页。需要 Hook 权限。Steam 版不检查。",
+          "default_value": false
+        },
+        {
+          "type": "switch",
           "key": "startup_skip_steam",
           "title": "自启动时绕过 Steam",
           "summary": "仅在 Steam 版开启「开机自启动」后生效。直接运行椒盐，不主动启动 Steam。",
@@ -260,21 +267,14 @@
         {
           "type": "switch",
           "key": "windows_open_with",
-          "title": "在「打开方式」和「发送到」中添加 Salt Player",
+          "title": "在「打开方式」和「发送到」中添加 Salt Player（Steam 版）",
           "summary": "仅限 Steam 版。单个音频用「打开方式」，多选后右键选「发送到 → Salt Player for Windows」。会导入曲目并替换播放队列，不更改默认播放器。",
           "default_value": false
         },
         {
           "type": "switch",
-          "key": "smtc_lyrics",
-          "title": "在 SMTC 中显示歌词",
-          "summary": "Windows 媒体卡片的歌名栏显示当前歌词，歌手栏显示「歌名 - 歌手」。没有当前歌词时显示原歌曲信息。需要 Hook 权限。",
-          "default_value": false
-        },
-        {
-          "type": "switch",
           "key": "smtc_identity",
-          "title": "修复 SMTC 应用名称和图标",
+          "title": "修复 SMTC 应用名称和图标（Steam 版）",
           "summary": "仅适用于 Steam 版显示“未知应用”或缺少图标时。会调整或创建开始菜单快捷方式，关闭后还原。请先停用 SPW SMTC Fix。",
           "default_value": false
         }
