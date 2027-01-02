@@ -6,7 +6,9 @@
 package dev.gaboron.enhancement.library
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.getValue
@@ -17,6 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondary
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
@@ -72,32 +76,52 @@ private fun checkHoverOverlayAndClicks() {
     var addedNext = 0
     var addedEnd = 0
     var rowClicks = 0
+    var rightClicks = 0
     var activeTrack by mutableStateOf("track-1")
     val addedTracks = mutableListOf<Pair<String, String>>()
 
+    // Mirror SPW's real SelectableLazyItem hierarchy:
+    // Outer Box -> [Backdrop Box (right-click + combinedClickable), Column -> Inner Box -> [TrackItem, our overlay]]
     val scene = ImageComposeScene(width = 600, height = 80, density = Density(1f)) {
         SaltTheme {
             Box(modifier = Modifier.fillMaxWidth()) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp)
+                        .matchParentSize()
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                val down = awaitPointerEvent()
+                                if (down.type == PointerEventType.Press && down.button.isSecondary) {
+                                    val up = awaitPointerEvent()
+                                    if (up.type == PointerEventType.Release && up.button.isSecondary &&
+                                        up.changes.none { it.isConsumed }
+                                    ) {
+                                        rightClicks += 1
+                                    }
+                                }
+                            }
+                        }
                         .clickable { rowClicks += 1 },
-                ) {
-                    Text("Sample Song $activeTrack")
-                }
-                TrackHoverQueueSiblingOverlay(
-                    trackKey = activeTrack,
-                    layoutKey = "default",
-                    onAddAfterCurrent = {
-                        addedNext += 1
-                        addedTracks += activeTrack to "next"
-                    },
-                    onAddToEnd = {
-                        addedEnd += 1
-                        addedTracks += activeTrack to "end"
-                    },
                 )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Box(modifier = Modifier.fillMaxWidth().height(56.dp)) {
+                            Text("Sample Song $activeTrack")
+                        }
+                        TrackHoverQueueSiblingOverlay(
+                            trackKey = activeTrack,
+                            layoutKey = "default",
+                            onAddAfterCurrent = {
+                                addedNext += 1
+                                addedTracks += activeTrack to "next"
+                            },
+                            onAddToEnd = {
+                                addedEnd += 1
+                                addedTracks += activeTrack to "end"
+                            },
+                        )
+                    }
+                }
             }
         }
     }
@@ -167,6 +191,13 @@ private fun checkHoverOverlayAndClicks() {
         scene.sendPointerEvent(PointerEventType.Release, Offset(120f, 28f), button = PointerButton.Primary)
         pump()
         check(rowClicks == 1) { "Row click away from overlay buttons should pass through, got $rowClicks" }
+
+        // Right-click on the row must still reach SPW's backdrop context menu handler unobstructed.
+        scene.sendPointerEvent(PointerEventType.Press, Offset(120f, 28f), button = PointerButton.Secondary)
+        pump()
+        scene.sendPointerEvent(PointerEventType.Release, Offset(120f, 28f), button = PointerButton.Secondary)
+        pump()
+        check(rightClicks == 1) { "Right-click context menu on row must remain unobstructed, got $rightClicks" }
 
         // Leave row and wait for fade-out.
         scene.sendPointerEvent(PointerEventType.Exit, Offset(120f, 75f))
