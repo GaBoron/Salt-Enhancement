@@ -1,7 +1,4 @@
-@file:OptIn(
-    androidx.compose.foundation.ExperimentalFoundationApi::class,
-    androidx.compose.runtime.InternalComposeApi::class,
-)
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 
 package dev.gaboron.enhancement.library
 
@@ -26,12 +23,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.currentComposer
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,25 +34,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerEvent
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.layout.LayoutInfo
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.node.ModifierNodeElement
-import androidx.compose.ui.node.PointerInputModifierNode
-import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.DpOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moriafly.salt.ui.SaltTheme
 import com.moriafly.salt.ui.Text
-import io.github.gaboron.spwhooks.compose.LayoutNodes
 
 internal enum class QueueAddVariant(val label: String) {
     AfterCurrent("添加到下一首播放"),
@@ -68,23 +52,13 @@ internal enum class QueueAddVariant(val label: String) {
 
 @Composable
 internal fun TrackHoverQueueSiblingOverlay(
-    trackKey: Any,
+    hovered: Boolean,
     layoutKey: Any?,
     onAddAfterCurrent: () -> Unit,
     onAddToEnd: () -> Unit,
 ) {
-    var rowHovered by remember(trackKey) { mutableStateOf(false) }
     var rowHeightPx by remember(layoutKey) { mutableIntStateOf(0) }
     val density = LocalDensity.current
-    val attachment = remember { RowHoverAttachment() }
-    currentComposer.apply<RowHoverAttachment, Any>(attachment) { it.innerBox = this as? LayoutInfo }
-    SideEffect {
-        attachment.onHoverChanged = { rowHovered = it }
-        if (rowHeightPx > 0) attachment.attach(rowHeightPx)
-    }
-    DisposableEffect(attachment) {
-        onDispose { attachment.restore() }
-    }
 
     val sizeModifier = if (rowHeightPx > 0) {
         Modifier.fillMaxWidth().height(with(density) { rowHeightPx.toDp() })
@@ -92,125 +66,25 @@ internal fun TrackHoverQueueSiblingOverlay(
         Modifier.fillMaxWidth()
     }
 
-    // Pointer-transparent container: never adds a full-row PointerInputModifierNode inside Inner Box,
-    // so SPW's right-click menu, row clicks, and drag handlers behind Column work unobstructed.
+    // Pointer-transparent container driven by SPW's native SelectableLazyItemScope.isHover state:
+    // adds zero full-row pointer listeners and never mutates host LayoutNode modifiers.
     Box(
-        modifier = sizeModifier
-            .onGloballyPositioned { coords ->
-                val parentHeight = coords.parentLayoutCoordinates?.size?.height ?: 0
-                if (parentHeight > 0) {
-                    if (parentHeight != rowHeightPx) rowHeightPx = parentHeight
-                    attachment.attach(parentHeight)
-                }
-            },
+        modifier = sizeModifier.onGloballyPositioned { coords ->
+            val parentHeight = coords.parentLayoutCoordinates?.size?.height ?: 0
+            if (parentHeight > 0 && parentHeight != rowHeightPx) {
+                rowHeightPx = parentHeight
+            }
+        },
         contentAlignment = Alignment.CenterEnd,
     ) {
         TrackHoverQueueOverlay(
-            visible = rowHovered,
+            visible = hovered,
             onAddAfterCurrent = onAddAfterCurrent,
             onAddToEnd = onAddToEnd,
             modifier = Modifier
                 // Sit cleanly to the left of the duration column (48.dp) and right-side controls.
                 .padding(end = SaltTheme.dimens.padding * 3 + 72.dp),
         )
-    }
-}
-
-private object TrackRowNodes : LayoutNodes() {
-    fun available(item: Any): Boolean =
-        node.isInstance(item) && attached.invoke(item) == true && deactivated.invoke(item) == false
-
-    fun modifier(item: Any): Modifier = read.invoke(item) as Modifier
-
-    fun set(item: Any, modifier: Modifier) {
-        write.invoke(item, modifier)
-    }
-}
-
-private class RowHoverAttachment {
-    private class Applied(val target: Any, val original: Modifier, val decorated: Modifier)
-
-    var innerBox: LayoutInfo? = null
-    var onHoverChanged: (Boolean) -> Unit = {}
-    private val hoverModifier = PassiveRowHoverElement(this)
-    private var applied: Applied? = null
-
-    fun attach(rowHeightPx: Int) {
-        val target = resolveRowRoot(rowHeightPx) ?: return
-        val current = applied
-        if (current != null && current.target === target &&
-            TrackRowNodes.available(target) && TrackRowNodes.modifier(target) === current.decorated
-        ) return
-        restore()
-        if (!TrackRowNodes.available(target)) return
-        val original = TrackRowNodes.modifier(target)
-        val decorated = original.then(hoverModifier)
-        TrackRowNodes.set(target, decorated)
-        applied = Applied(target, original, decorated)
-    }
-
-    fun restore() {
-        val previous = applied ?: return
-        applied = null
-        if (TrackRowNodes.available(previous.target) &&
-            TrackRowNodes.modifier(previous.target) === previous.decorated
-        ) {
-            TrackRowNodes.set(previous.target, previous.original)
-        }
-    }
-
-    // Climb from Inner Box to the outermost ancestor sharing the exact row height (SelectableLazyItem root).
-    // Attaching a passive Initial-pass hover listener there observes hover across the entire row without
-    // interfering with SPW's right-click / combinedClickable layer or LazyColumn scrolling.
-    private fun resolveRowRoot(rowHeightPx: Int): Any? {
-        var current = innerBox ?: return null
-        while (true) {
-            val parent = current.parentInfo ?: break
-            if (!parent.isAttached) break
-            val parentHeight = runCatching { parent.coordinates.size.height }.getOrDefault(-1)
-            if (parentHeight != rowHeightPx) break
-            current = parent
-        }
-        return current
-    }
-}
-
-private class PassiveRowHoverElement(
-    private val attachment: RowHoverAttachment,
-) : ModifierNodeElement<PassiveRowHoverNode>() {
-    override fun create() = PassiveRowHoverNode(attachment)
-    override fun update(node: PassiveRowHoverNode) {
-        node.attachment = attachment
-    }
-    override fun InspectorInfo.inspectableProperties() {
-        name = "passiveRowHover"
-    }
-    override fun equals(other: Any?): Boolean =
-        other is PassiveRowHoverElement && attachment === other.attachment
-    override fun hashCode(): Int = System.identityHashCode(attachment)
-}
-
-private class PassiveRowHoverNode(
-    var attachment: RowHoverAttachment,
-) : Modifier.Node(), PointerInputModifierNode {
-    override fun onPointerEvent(
-        pointerEvent: PointerEvent,
-        pass: PointerEventPass,
-        bounds: IntSize,
-    ) {
-        if (pass != PointerEventPass.Initial) return
-        when (pointerEvent.type) {
-            PointerEventType.Enter, PointerEventType.Move -> attachment.onHoverChanged(true)
-            PointerEventType.Exit -> attachment.onHoverChanged(false)
-        }
-    }
-
-    override fun onCancelPointerInput() {
-        attachment.onHoverChanged(false)
-    }
-
-    override fun onDetach() {
-        attachment.onHoverChanged(false)
     }
 }
 
